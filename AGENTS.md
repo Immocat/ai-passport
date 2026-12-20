@@ -63,6 +63,29 @@ C:\Espressif\python_env\idf5.5_py3.12_env\Scripts\python.exe -m esptool --chip e
 
 - To flash a merged image to a connected board: `C:\Espressif\python_env\idf5.5_py3.12_env\Scripts\python.exe -m esptool --chip esp32c3 -p COMx -b 460800 write_flash 0x0 build\merged-binary.bin` (replace `COMx` with the port that appears under Device Manager → Ports after plugging in the board).
 
+### Browser simulator on this Windows machine
+
+The FoloToy Passport web simulator is cloned next to this repository at
+`<simulator-checkout>`
+(upstream: `https://github.com/FoloToy/FoloToy-Passport-Simulator`). It emulates
+the ESP32-C3 board (ST7789P3 screen, buttons, audio) in the browser; the CW2017
+battery gauge and BLE are not emulated.
+
+Run it (Node.js 20+ required):
+
+```powershell
+Set-Location '<simulator-checkout>'
+npm run prepare:emulator   # only needed once, or after simulator updates
+npm start
+```
+
+Open http://127.0.0.1:4190, click **上传固件** (Upload firmware), and select the
+full-flash merged image from this repository (`build/merged-binary.bin` built
+locally, or the prebuilt `releases/*-merged.bin`). Local uploads require the
+`npm start` dev server. Keyboard controls: `↑` = UP, `↓` = DOWN, `Enter` = OK.
+The uploaded firmware only lives in the browser tab; refreshing restores the
+default firmware.
+
 ## Coding Style & Naming Conventions
 
 Write C using four-space indentation and K&R-style braces, following nearby files. Use `snake_case` for functions and locals, `BSP_*` for public hardware constants, and `s_` for file-local state. Keep BSP APIs prefixed with `bsp_`; name demo entry points `demo_<feature>_<action>`. Prefer `static` for internal symbols. UI text stays English; explanatory comments may be Chinese. Preserve comments documenting hardware-specific register values and memory constraints.
