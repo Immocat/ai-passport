@@ -219,7 +219,7 @@ Future flags / known limitations (explicitly deferred, out of scope for v1):
   pending records exist, show `1 unsynced record. Sync to Dida365?` /
   `N unsynced records. Sync to Dida365?` OK = sync all oldest-first;
   long-press OK = not now (keep offline).
-  Proposed trigger points:
+  Confirmed trigger points:
   1. **Boot-after-connect:** after boot Wi-Fi+SNTP succeed, pending records
      exist (e.g. from a previous failed sync or a mid-session Wi-Fi drop), and
      the prompt was not already declined for this connection.
@@ -306,15 +306,16 @@ Future flags / known limitations (explicitly deferred, out of scope for v1):
 - **Re-linking / setup entry:** none in v1; token comes from build config, no
   extra menu entry.
 - **Per-pause local detail:** v1 stores total pause seconds + count only.
+- **Pending prompt cadence:** confirmed — prompt at boot-after-connect and
+  after-completion-while-pending (Section 7), declining suppresses prompts
+  until the next boot / Wi-Fi connection.
 
 ### Still open
 
-1. **Pending prompt cadence:** confirm the two trigger points described in
-   Section 7 (boot-after-connect and after-completion-while-pending), with
-   declining suppressing prompts until the next boot/connection.
-2. **Final OAuth (Phase 5, not blocking dev):** register a Dida developer app
+1. **Final OAuth (Phase 5, not blocking dev):** register a Dida developer app
    to obtain `client_id` and decide the redirect URI strategy for the device's
    LAN page; sharing the reference `.bin` path would let us inspect how that
    firmware solved the redirect.
-3. **Phase 0 test token:** the user provides the personal API token (set only
-   in local/gitignored config, never committed).
+2. **Phase 0 test token:** the user creates a personal API 口令 in Dida365 web
+   settings (Account & Security → API 口令) and places it in a local file
+   outside the repository (never committed) for development use.
