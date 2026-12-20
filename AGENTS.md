@@ -17,7 +17,7 @@ Keep reusable hardware logic in `components/bsp`; keep board demonstration and U
 Use ESP-IDF 5.5.x:
 
 ```bash
-get_idf553                    # Enter the repository's ESP-IDF 5.5.3 environment
+get_idf553                    # Enter the repository's ESP-IDF 5.5.3 environment (if defined)
 idf.py set-target esp32c3     # Configure a fresh checkout
 idf.py build                  # Compile firmware and validate dependencies
 idf.py flash monitor          # Flash the connected board and open logs
@@ -25,6 +25,43 @@ idf.py fullclean              # Remove generated build state when configuration 
 ```
 
 There is no host-side automated test suite currently. Treat a clean `idf.py build` as the minimum check, then run every applicable item in the README acceptance checklist on real hardware.
+
+### Local toolchain on this Windows machine
+
+ESP-IDF 5.5.3 is installed locally (not on the system PATH), and the `get_idf553`
+shortcut does not exist here. Installed locations:
+
+- ESP-IDF: `C:\Espressif\frameworks\esp-idf-v5.5.3`
+- Toolchain and tools: `C:\Espressif\tools` (`IDF_TOOLS_PATH=C:\Espressif`)
+- ESP-IDF Python environment (Python 3.12): `C:\Espressif\python_env\idf5.5_py3.12_env`
+
+Activate the toolchain from PowerShell before running `idf.py` or `esptool`:
+
+```powershell
+Set-Location '<repo>'
+$env:MSYSTEM = $null   # required when launched from a Git Bash-derived shell
+$env:IDF_TOOLS_PATH = 'C:\Espressif'
+$env:IDF_PATH = 'C:\Espressif\frameworks\esp-idf-v5.5.3'
+$env:IDF_PYTHON_ENV_PATH = 'C:\Espressif\python_env\idf5.5_py3.12_env'
+. 'C:\Espressif\frameworks\esp-idf-v5.5.3\export.ps1'
+
+idf.py set-target esp32c3
+idf.py build
+```
+
+Notes:
+
+- Do not run `idf_tools.py` or `export.sh` directly in Git Bash; it aborts with `MSys/Mingw is not supported` because `MSYSTEM` is set. Use PowerShell as above.
+- The system default `python` is 3.14, which has no ESP-IDF environment; always set `IDF_PYTHON_ENV_PATH` to the 3.12 env above.
+- Build outputs: `build/FoloToy-AI-Passport.bin` (app, offset `0x10000`), `build/bootloader/bootloader.bin` (`0x0`), and `build/partition_table/partition-table.bin` (`0x8000`).
+- To create a single full-flash image for flashing at `0x0` or uploading to the browser simulator, `idf.py merge-bin` fails here because `flash_args` uses `--flash_size detect`, which esptool's `merge_bin` rejects. Run esptool directly from `build/`:
+
+```powershell
+cd build
+C:\Espressif\python_env\idf5.5_py3.12_env\Scripts\python.exe -m esptool --chip esp32c3 merge_bin -o merged-binary.bin -f raw --flash_mode dio --flash_freq 80m --flash_size 4MB 0x0 bootloader/bootloader.bin 0x8000 partition_table/partition-table.bin 0x10000 FoloToy-AI-Passport.bin
+```
+
+- To flash a merged image to a connected board: `C:\Espressif\python_env\idf5.5_py3.12_env\Scripts\python.exe -m esptool --chip esp32c3 -p COMx -b 460800 write_flash 0x0 build\merged-binary.bin` (replace `COMx` with the port that appears under Device Manager → Ports after plugging in the board).
 
 ## Coding Style & Naming Conventions
 
