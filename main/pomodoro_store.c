@@ -11,7 +11,7 @@
 #include "freertos/task.h"
 
 #define STORE_MAGIC 0x504F4D4FU
-#define STORE_VERSION 1
+#define STORE_VERSION 2
 
 typedef struct {
     uint32_t magic;
@@ -29,8 +29,31 @@ typedef struct {
     uint32_t completed_sessions;
     uint32_t completed_focus_min;
     uint32_t break_remaining_sec;
+    uint32_t session_start_epoch;
+    uint16_t session_pause_count;
+    uint16_t reserved2;
     uint32_t crc32;
 } store_blob_t;
+
+/* Legacy v1 layout kept for in-place NVS migration. */
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t size;
+    uint8_t state;
+    uint8_t selected_index;
+    uint8_t reward_pending;
+    uint8_t pomodoro_round;
+    uint8_t pending_break_min;
+    uint8_t muted;
+    uint16_t reserved;
+    uint32_t remaining_sec;
+    uint32_t session_id;
+    uint32_t completed_sessions;
+    uint32_t completed_focus_min;
+    uint32_t break_remaining_sec;
+    uint32_t crc32;
+} store_blob_v1_t;
 
 static const char *TAG = "pomo_store";
 static QueueHandle_t s_queue;
@@ -66,32 +89,73 @@ static store_blob_t blob_from_model(const pomodoro_model_t *model) {
         .completed_sessions = model->completed_sessions,
         .completed_focus_min = model->completed_focus_min,
         .break_remaining_sec = model->break_remaining_sec,
+        .session_start_epoch = model->session_start_epoch,
+        .session_pause_count = model->session_pause_count,
     };
     blob.crc32 = crc32_bytes(&blob, offsetof(store_blob_t, crc32));
     return blob;
 }
 
-static bool model_from_blob(const store_blob_t *blob, pomodoro_model_t *model) {
-    if (blob->magic != STORE_MAGIC || blob->version != STORE_VERSION ||
-        blob->size != sizeof(*blob) ||
-        blob->crc32 != crc32_bytes(blob, offsetof(store_blob_t, crc32))) {
-        return false;
-    }
-
+static bool apply_blob_fields(pomodoro_model_t *model, uint8_t state,
+                              uint8_t selected_index, uint8_t reward_pending,
+                              uint8_t pomodoro_round, uint8_t pending_break_min,
+                              uint8_t muted, uint32_t remaining_sec,
+                              uint32_t session_id, uint32_t completed_sessions,
+                              uint32_t completed_focus_min,
+                              uint32_t break_remaining_sec,
+                              uint32_t session_start_epoch,
+                              uint16_t session_pause_count) {
     pomodoro_model_defaults(model);
-    model->state = (pomodoro_state_t)blob->state;
-    model->selected_index = blob->selected_index;
-    model->reward_pending = blob->reward_pending;
-    model->pomodoro_round = blob->pomodoro_round;
-    model->pending_break_min = blob->pending_break_min;
-    model->muted = blob->muted;
-    model->remaining_sec = blob->remaining_sec;
-    model->session_id = blob->session_id;
-    model->completed_sessions = blob->completed_sessions;
-    model->completed_focus_min = blob->completed_focus_min;
-    model->break_remaining_sec = blob->break_remaining_sec;
+    model->state = (pomodoro_state_t)state;
+    model->selected_index = selected_index;
+    model->reward_pending = reward_pending;
+    model->pomodoro_round = pomodoro_round;
+    model->pending_break_min = pending_break_min;
+    model->muted = muted;
+    model->remaining_sec = remaining_sec;
+    model->session_id = session_id;
+    model->completed_sessions = completed_sessions;
+    model->completed_focus_min = completed_focus_min;
+    model->break_remaining_sec = break_remaining_sec;
+    model->session_start_epoch = session_start_epoch;
+    model->session_pause_count = session_pause_count;
     pomodoro_model_restore(model);
     return true;
+}
+
+static bool model_from_blob(const void *data, size_t len, pomodoro_model_t *model) {
+    if (len == sizeof(store_blob_t)) {
+        store_blob_t blob;
+        memcpy(&blob, data, sizeof(blob));
+        if (blob.magic != STORE_MAGIC || blob.version != STORE_VERSION ||
+            blob.size != sizeof(blob) ||
+            blob.crc32 != crc32_bytes(&blob, offsetof(store_blob_t, crc32))) {
+            return false;
+        }
+        return apply_blob_fields(model, blob.state, blob.selected_index,
+                                 blob.reward_pending, blob.pomodoro_round,
+                                 blob.pending_break_min, blob.muted,
+                                 blob.remaining_sec, blob.session_id,
+                                 blob.completed_sessions, blob.completed_focus_min,
+                                 blob.break_remaining_sec, blob.session_start_epoch,
+                                 blob.session_pause_count);
+    }
+    if (len == sizeof(store_blob_v1_t)) {
+        store_blob_v1_t blob;
+        memcpy(&blob, data, sizeof(blob));
+        if (blob.magic != STORE_MAGIC || blob.version != 1 ||
+            blob.size != sizeof(blob) ||
+            blob.crc32 != crc32_bytes(&blob, offsetof(store_blob_v1_t, crc32))) {
+            return false;
+        }
+        return apply_blob_fields(model, blob.state, blob.selected_index,
+                                 blob.reward_pending, blob.pomodoro_round,
+                                 blob.pending_break_min, blob.muted,
+                                 blob.remaining_sec, blob.session_id,
+                                 blob.completed_sessions, blob.completed_focus_min,
+                                 blob.break_remaining_sec, 0, 0);
+    }
+    return false;
 }
 
 static void save_task(void *arg) {
@@ -133,11 +197,17 @@ bool pomodoro_store_init(pomodoro_model_t *model) {
         return false;
     }
 
-    store_blob_t blob;
-    size_t size = sizeof(blob);
-    err = nvs_get_blob(s_nvs, "state", &blob, &size);
-    if (err == ESP_OK && size == sizeof(blob)) {
-        if (!model_from_blob(&blob, model)) {
+    static store_blob_t stored;
+    size_t size = 0;
+    memset(&stored, 0, sizeof(stored));
+    err = nvs_get_blob(s_nvs, "state", NULL, &size);
+    if (err == ESP_OK && size > 0 && size <= sizeof(stored)) {
+        err = nvs_get_blob(s_nvs, "state", &stored, &size);
+    } else if (err == ESP_OK) {
+        err = ESP_ERR_INVALID_SIZE;
+    }
+    if (err == ESP_OK) {
+        if (!model_from_blob(&stored, size, model)) {
             ESP_LOGW(TAG, "Stored state invalid; using defaults");
         } else {
             ESP_LOGI(TAG, "Restored %lu completed focus sessions",

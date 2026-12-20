@@ -11,7 +11,12 @@
 #include "bsp_battery.h"
 #include "bsp_pins.h"      // 错误日志里要打印 BSP_LCD_* 引脚号
 #include "demo.h"
+#include "dida_auth.h"
+#include "pomodoro_log_esp.h"
+#include "sync_service.h"
+#include "time_sync.h"
 #include "ui_pixel.h"
+#include "wifi_service.h"
 #include "lvgl.h"
 #include "esp_log.h"
 
@@ -117,6 +122,12 @@ void app_main(void) {
         return;
     }
     bsp_display_backlight(100);
+
+    time_sync_init();
+    wifi_service_init();
+    dida_auth_init();
+    pomodoro_log_init();
+    sync_service_init();
 
     // 其余外设单项失败不阻塞:菜单里标 [FAIL],其他项照常可测。
     s_ok[0] = true;                                   // Display 已确认可用

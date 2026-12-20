@@ -84,6 +84,31 @@ Future flags / known limitations (explicitly deferred, out of scope for v1):
   - Whether Dida allows a LAN-IP OAuth redirect URI whose host varies per
     network, or requires an exact pre-registered redirect URI.
 
+### 3.1.1 Phase 0 spike results (2026-12-20, API token, live account)
+
+- `GET /open/v1/project` and `GET /open/v1/focus` work with the personal API
+  口令 token (`Authorization: Bearer <token>`).
+- `POST /open/v1/focus` with
+  `{type:0, startTime, endTime, duration?, pauseDuration?}` returns HTTP 200
+  and a full `Focus` object.
+- **`duration` is computed by the server as
+  `(endTime - startTime) - pauseDuration`** (stored in milliseconds in
+  responses). The client-supplied `duration` field was ignored in every test.
+  → Send `startTime` = first start, `endTime` = completion wall time,
+  `pauseDuration` = total paused seconds; active focus time is derived
+  automatically. `duration` may be omitted (or sent as planned seconds, harmless).
+- `status` defaults to `1` (completed) when omitted; `added:false`,
+  `relationType:[0]`, `tasks` with the start/end span are set by the server.
+- 15/25/45-minute `type=0` records are all accepted (900000 / 1500000 /
+  2700000 ms computed durations). No `taskId` and empty/omitted `note` are
+  accepted. Input times with `+0800` are accepted and returned in UTC `+0000`.
+- `pauseDuration` is in **seconds** and is subtracted from the wall span
+  (verified: 30-min span with `pauseDuration:300` → `duration:1500000` ms).
+- A record dated ~2.5 months in the past (`2026-10-01`) was accepted, so no
+  short age limit was observed for `POST /focus`. All test records were deleted
+  after the spike.
+- Token length observed: 35 chars. Token expiry/refresh still unverified.
+
 ### 3.2 Hardware / platform constraints
 
 - ESP32-C3, 4 MB Flash target (4/8 MB compatible header), no PSRAM, single core.
@@ -121,12 +146,15 @@ Future flags / known limitations (explicitly deferred, out of scope for v1):
 | (bootloader/table) | — | 0x0 / 0x8000 | — | unchanged |
 | nvs | data/nvs | 0x9000 | 0x6000 (24 KiB) | unchanged; keeps cat state |
 | phy_init | data/phy | 0xF000 | 0x1000 (4 KiB) | unchanged |
-| factory | app | 0x10000 | 0x1B0000 (1728 KiB) | start unchanged; enlarged for Wi-Fi/TLS growth |
-| pomo_log | data/raw (0x40) | 0x1C0000 | 0x80000 (512 KiB) | new record store |
+| factory | app | 0x10000 | 0x200000 (2048 KiB) | start unchanged; enlarged for Wi-Fi/TLS growth |
+| pomo_log | data/raw (0x40) | 0x210000 | 0x80000 (512 KiB) | new record store |
 
-- 4 KB-aligned. Leaves ~1.75 MiB unallocated below 4 MB for future use.
+- 4 KB-aligned. Leaves ~1.44 MiB unallocated below 4 MB for future use.
 - Flashing the new table+app preserves the existing NVS contents because those
   offsets do not move. Confirmed with the user.
+- Note: the app image grew from ~751 KB to ~1.7 MB with Wi-Fi + TLS + captive
+  portal + QR, so `factory` was raised from the initial 1728 KiB plan to
+  2048 KiB and `pomo_log` moved from 0x1C0000 to 0x210000.
 
 ### 4.2 Local record model
 
@@ -218,7 +246,8 @@ Future flags / known limitations (explicitly deferred, out of scope for v1):
 - Pending prompt: when Wi-Fi is connected, time synced, token valid, and
   pending records exist, show `1 unsynced record. Sync to Dida365?` /
   `N unsynced records. Sync to Dida365?` OK = sync all oldest-first;
-  long-press OK = not now (keep offline).
+  `UP` = not now (keep offline). (`UP` is used instead of long-press OK because
+  the app's global long-press OK is "return to menu".)
   Confirmed trigger points:
   1. **Boot-after-connect:** after boot Wi-Fi+SNTP succeed, pending records
      exist (e.g. from a previous failed sync or a mid-session Wi-Fi drop), and
@@ -319,3 +348,50 @@ Future flags / known limitations (explicitly deferred, out of scope for v1):
 2. **Phase 0 test token:** the user creates a personal API 口令 in Dida365 web
    settings (Account & Security → API 口令) and places it in a local file
    outside the repository (never committed) for development use.
+
+## 12. Implementation Status (2026-12-20)
+
+Implemented on `feature/immo-dev` (firmware builds cleanly; hardware
+validation and final OAuth still pending):
+
+- `partitions.csv`: nvs/phy_init untouched, `factory` 2 MiB, `pomo_log`
+  512 KiB (raw data subtype 0x40).
+- `main/pomodoro_log.c/.h`, `main/pomodoro_log_esp.c/.h`: 64-byte CRC records
+  in a reclaimable slot ring; states PENDING → ATTEMPTED → SYNCED/REJECTED
+  are bit-cleared in place; sectors without syncable records are erased on
+  reuse; if truly full the oldest sector is dropped. Host test
+  `tests/test_pomodoro_log.c`.
+- `main/pomodoro_model.c/.h`: `session_start_epoch`, `session_pause_count`,
+  `pomodoro_model_start_focus_at()`; abandon/reward-finish clear session
+  metadata. `main/pomodoro_store.c`: NVS blob v2 with v1 migration.
+  Host test extended in `tests/test_pomodoro_model.c`.
+- `main/dida_payload.c/.h`: Beijing-time (`+0800`) formatting, UTC response
+  timestamp formatting, focus payload builder. Host test
+  `tests/test_dida_payload.c`.
+- `main/time_sync.c/.h`: SNTP (`ntp.aliyun.com`, `TZ=CST-8`) per Wi-Fi
+  connection, valid flag, epoch accessor.
+- `components/esp-wifi-connect`: vendored MIT SoftAP captive portal component
+  from `leo-radio`/`78/esp-wifi-connect` v3.2.2; `main/wifi_service.cc/.h`
+  wraps it (AP SSID `FoloToy-AI-Passport`, portal at 192.168.4.1, 30 s
+  watchdog to reopen the portal if saved networks are unreachable).
+- `main/dida_auth.c/.h`: loads `CONFIG_DIDA365_API_TOKEN` (Kconfig, set only in
+  gitignored `sdkconfig`) into NVS namespace `dida_auth`.
+- `main/dida_client.c/.h`: HTTPS `POST /focus` and `GET /focus?from&to&type=0`
+  reconcile using the ESP-IDF certificate bundle; error classification
+  (network/auth/client/server/unknown).
+- `main/sync_service.c/.h`: worker task; auto-sync at completion, pending
+  prompt at boot-after-connect and after-completion-while-pending, reconcile
+  ATTEMPTED records before retry, delete (mark SYNCED) after confirmed POST,
+  rejected records kept locally, per-connection decline suppression.
+- `main/demo_pomodoro.c`: blocked overlay while time is not synced (Wi-Fi
+  setup QR / connecting / syncing time / no Wi-Fi), start gating, focus
+  completion hook writing the local record before the reward animation, sync
+  toast (`SYNC OK` / `SYNC FAILED` / `AUTH ERROR`), unsynced prompt
+  (OK = sync, UP = not now). `main/main.c` initializes the services at boot.
+- `sdkconfig.defaults`: `CONFIG_LV_USE_QRCODE=y`,
+  `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y`, custom partition table.
+- Build: firmware builds (`FoloToy-AI-Passport.bin` ~1.7 MB < 2 MiB factory).
+  Host tests: pomodoro_model, pomodoro_log, dida_payload, ui_pixel_math pass.
+- Not yet done: real hardware flashing/validation (Wi-Fi portal, SNTP, TLS,
+  real Dida sync), memory/heap measurement on device, final OAuth QR flow
+  (Phase 5), simulator check.

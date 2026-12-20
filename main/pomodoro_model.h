@@ -39,6 +39,8 @@ typedef struct {
     uint8_t pending_break_min;
     uint32_t break_remaining_sec;
     bool muted;
+    uint32_t session_start_epoch; /* wall-clock UTC seconds at start; 0 = none */
+    uint16_t session_pause_count;
 
     /* 下面是运行时字段，不写入 NVS。 */
     uint64_t deadline_ms;
@@ -53,6 +55,8 @@ uint8_t pomodoro_model_focus_min(const pomodoro_model_t *model);
 bool pomodoro_model_select_duration(pomodoro_model_t *model, int direction);
 
 bool pomodoro_model_start_focus(pomodoro_model_t *model, uint64_t now_ms);
+bool pomodoro_model_start_focus_at(pomodoro_model_t *model, uint64_t now_ms,
+                                   uint32_t now_epoch);
 bool pomodoro_model_pause(pomodoro_model_t *model, uint64_t now_ms);
 bool pomodoro_model_resume(pomodoro_model_t *model, uint64_t now_ms);
 bool pomodoro_model_request_abandon(pomodoro_model_t *model, uint64_t now_ms);

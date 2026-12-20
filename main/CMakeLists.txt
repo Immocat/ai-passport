@@ -9,6 +9,14 @@ idf_component_register(
          "demo_pomodoro.c"
          "pomodoro_model.c"
          "pomodoro_store.c"
+         "pomodoro_log.c"
+         "pomodoro_log_esp.c"
+         "dida_payload.c"
+         "dida_auth.c"
+         "dida_client.c"
+         "time_sync.c"
+         "wifi_service.cc"
+         "sync_service.c"
     INCLUDE_DIRS "."
-    REQUIRES bsp nvs_flash esp_timer
+    REQUIRES bsp nvs_flash esp_timer esp_wifi esp_netif esp_http_client mbedtls esp-wifi-connect
 )

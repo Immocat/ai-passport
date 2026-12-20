@@ -1,0 +1,12 @@
+menu "FoloToy AI Passport Dida365 sync"
+
+    config DIDA365_API_TOKEN
+        string "Dida365 personal API token (development only)"
+        default ""
+        help
+            Bearer token from Dida365 web settings (Account & Security -> API
+            token). Development auth path only; the final firmware also
+            supports QR OAuth authorization. Keep the real value in the
+            gitignored sdkconfig, never in tracked files.
+
+endmenu

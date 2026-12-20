@@ -54,6 +54,11 @@ void pomodoro_model_restore(pomodoro_model_t *model) {
         model->state = POMODORO_BREAK_PROMPT;
     }
 
+    if (model->state == POMODORO_IDLE) {
+        model->session_start_epoch = 0;
+        model->session_pause_count = 0;
+    }
+
     if (model->remaining_sec == 0 &&
         (model->state == POMODORO_IDLE || model->state == POMODORO_FOCUS_PAUSED)) {
         model->remaining_sec = pomodoro_model_focus_min(model) * 60U;
@@ -79,9 +84,16 @@ bool pomodoro_model_select_duration(pomodoro_model_t *model, int direction) {
 }
 
 bool pomodoro_model_start_focus(pomodoro_model_t *model, uint64_t now_ms) {
+    return pomodoro_model_start_focus_at(model, now_ms, 0);
+}
+
+bool pomodoro_model_start_focus_at(pomodoro_model_t *model, uint64_t now_ms,
+                                   uint32_t now_epoch) {
     if (!model || model->state != POMODORO_IDLE) return false;
     model->remaining_sec = pomodoro_model_focus_min(model) * 60U;
     model->session_id++;
+    model->session_start_epoch = now_epoch;
+    model->session_pause_count = 0;
     model->deadline_ms = now_ms + model->remaining_sec * 1000ULL;
     model->state = POMODORO_FOCUS_RUNNING;
     return true;
@@ -92,6 +104,7 @@ bool pomodoro_model_pause(pomodoro_model_t *model, uint64_t now_ms) {
     update_running_remaining(model, now_ms);
     if (model->state == POMODORO_FOCUS_RUNNING) {
         model->state = POMODORO_FOCUS_PAUSED;
+        model->session_pause_count++;
         model->deadline_ms = 0;
         return true;
     }
@@ -137,6 +150,8 @@ bool pomodoro_model_confirm_abandon(pomodoro_model_t *model) {
     model->state = POMODORO_IDLE;
     model->remaining_sec = pomodoro_model_focus_min(model) * 60U;
     model->confirm_deadline_ms = 0;
+    model->session_start_epoch = 0;
+    model->session_pause_count = 0;
     return true;
 }
 
@@ -182,6 +197,8 @@ pomodoro_event_t pomodoro_model_tick(pomodoro_model_t *model, uint64_t now_ms) {
             model->reward_pending = false;
             model->state = POMODORO_BREAK_PROMPT;
             model->reward_deadline_ms = 0;
+            model->session_start_epoch = 0;
+            model->session_pause_count = 0;
             return POMODORO_EVENT_REWARD_FINISHED;
         }
     }

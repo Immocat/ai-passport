@@ -62,6 +62,7 @@ C:\Espressif\python_env\idf5.5_py3.12_env\Scripts\python.exe -m esptool --chip e
 ```
 
 - To flash a merged image to a connected board: `C:\Espressif\python_env\idf5.5_py3.12_env\Scripts\python.exe -m esptool --chip esp32c3 -p COMx -b 460800 write_flash 0x0 build\merged-binary.bin` (replace `COMx` with the port that appears under Device Manager → Ports after plugging in the board).
+- Dida365 sync development build: the personal API token is read from Kconfig `CONFIG_DIDA365_API_TOKEN`. Set it only in the gitignored `sdkconfig` after `idf.py set-target` (source file: `<local-secrets>/dida365_api_token.txt`); never commit the token. See `docs/PLAN_DIDA365_SYNC.md` for the sync design and status.
 
 ### Browser simulator on this Windows machine
 

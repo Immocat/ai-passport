@@ -109,6 +109,37 @@ static void test_restore_is_safe(void) {
     assert(model.state == POMODORO_REWARD);
 }
 
+static void test_session_metadata(void) {
+    pomodoro_model_t model;
+    pomodoro_model_defaults(&model);
+    assert(pomodoro_model_start_focus_at(&model, 1000, 1700000000));
+    assert(model.session_start_epoch == 1700000000);
+    assert(model.session_pause_count == 0);
+    assert(pomodoro_model_pause(&model, 2000));
+    assert(model.session_pause_count == 1);
+    assert(pomodoro_model_resume(&model, 5000));
+    assert(pomodoro_model_pause(&model, 6000));
+    assert(model.session_pause_count == 2);
+    assert(pomodoro_model_resume(&model, 9000));
+    assert(pomodoro_model_tick(&model, 9000 + (uint64_t)25 * 60000) ==
+           POMODORO_EVENT_FOCUS_COMPLETE);
+    assert(model.session_start_epoch == 1700000000);
+    /* Reward finish clears the session metadata. */
+    assert(pomodoro_model_tick(&model, 9000 + (uint64_t)25 * 60000 + POMODORO_REWARD_MS) ==
+           POMODORO_EVENT_REWARD_FINISHED);
+    assert(model.session_start_epoch == 0);
+    assert(model.session_pause_count == 0);
+
+    /* Abandon clears the session metadata. */
+    assert(pomodoro_model_skip_break(&model));
+    assert(pomodoro_model_start_focus_at(&model, 20000, 1700005000));
+    assert(pomodoro_model_pause(&model, 21000));
+    assert(pomodoro_model_request_abandon(&model, 22000));
+    assert(pomodoro_model_confirm_abandon(&model));
+    assert(model.session_start_epoch == 0);
+    assert(model.session_pause_count == 0);
+}
+
 int main(void) {
     test_defaults_and_selection();
     test_focus_pause_resume_and_completion();
@@ -116,6 +147,7 @@ int main(void) {
     test_break_cycle_and_growth();
     test_break_timer();
     test_restore_is_safe();
+    test_session_metadata();
     puts("pomodoro_model: all tests passed");
     return 0;
 }

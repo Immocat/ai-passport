@@ -12,6 +12,9 @@
 #include "lvgl.h"
 #include "pomodoro_model.h"
 #include "pomodoro_store.h"
+#include "sync_service.h"
+#include "time_sync.h"
+#include "wifi_service.h"
 
 #define COLOR_BG       0x050608
 #define COLOR_WHITE    0xF4F1E8
@@ -71,6 +74,18 @@ static int s_battery_soc = -1;
 static uint32_t s_last_sec = UINT32_MAX;
 static uint32_t s_save_bucket = UINT32_MAX;
 static uint8_t s_drawn_stage = UINT8_MAX;
+
+static lv_obj_t *s_block_box;
+static lv_obj_t *s_block_title;
+static lv_obj_t *s_block_detail;
+static lv_obj_t *s_block_qr;
+static uint32_t s_block_key;
+static lv_obj_t *s_toast_label;
+static uint32_t s_toast_until_ms;
+static uint32_t s_seen_result_seq;
+static lv_obj_t *s_prompt_box;
+static lv_obj_t *s_prompt_label;
+static bool s_prompt_answered;
 
 static uint64_t now_ms(void) {
     return (uint64_t)esp_timer_get_time() / 1000ULL;
@@ -521,12 +536,197 @@ static void persist(void) {
     pomodoro_store_request_save(&s_model);
 }
 
+static bool services_blocked(void) {
+    if (!time_sync_is_valid()) return true;
+    if (!wifi_service_connected() && s_model.state == POMODORO_IDLE) return true;
+    return false;
+}
+
+static void block_hide(void) {
+    if (s_block_box) {
+        lv_obj_delete(s_block_box);
+        s_block_box = NULL;
+    }
+    s_block_title = NULL;
+    s_block_detail = NULL;
+    s_block_qr = NULL;
+    s_block_key = 0;
+}
+
+static void block_show(uint32_t key) {
+    if (s_block_box && s_block_key == key) return;
+    block_hide();
+    s_block_key = key;
+
+    s_block_box = lv_obj_create(s_scr);
+    lv_obj_set_pos(s_block_box, 0, 0);
+    lv_obj_set_size(s_block_box, 240, 320);
+    lv_obj_set_style_bg_color(s_block_box, lv_color_hex(COLOR_BG), 0);
+    lv_obj_set_style_bg_opa(s_block_box, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_block_box, 0, 0);
+    lv_obj_set_style_pad_all(s_block_box, 0, 0);
+    lv_obj_set_style_radius(s_block_box, 0, 0);
+    lv_obj_clear_flag(s_block_box, LV_OBJ_FLAG_SCROLLABLE);
+
+    s_block_title = label(s_block_box, &lv_font_montserrat_20, COLOR_WHITE);
+    lv_obj_set_width(s_block_title, 240);
+    lv_obj_set_style_text_align(s_block_title, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(s_block_title, 0, 58);
+
+    s_block_detail = label(s_block_box, &lv_font_montserrat_14, COLOR_DIM);
+    lv_obj_set_width(s_block_detail, 230);
+    lv_obj_set_style_text_align(s_block_detail, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(s_block_detail, 5, 100);
+
+    char url[64] = {0};
+    char detail[160];
+    switch (key) {
+        case 1: {
+            wifi_service_get_portal_url(url, sizeof(url));
+            lv_label_set_text(s_block_title, "WIFI SETUP");
+            snprintf(detail, sizeof(detail),
+                     "SCAN QR, CONNECT TO\n2.4GHZ WIFI, THEN\nRETURN HERE\n\n%s", url);
+            lv_label_set_text(s_block_detail, detail);
+            s_block_qr = lv_qrcode_create(s_block_box);
+            lv_qrcode_set_size(s_block_qr, 128);
+            lv_qrcode_set_dark_color(s_block_qr, lv_color_hex(0x050608));
+            lv_qrcode_set_light_color(s_block_qr, lv_color_hex(0xFFFFFF));
+            lv_qrcode_set_data(s_block_qr, url);
+            lv_obj_set_pos(s_block_qr, (240 - 128) / 2, 165);
+            break;
+        }
+        case 2:
+            lv_label_set_text(s_block_title, "CONNECTING WIFI");
+            lv_label_set_text(s_block_detail, "LOOKING FOR SAVED\nNETWORK...");
+            break;
+        case 3:
+            lv_label_set_text(s_block_title, "SYNCING TIME");
+            lv_label_set_text(s_block_detail, "WAITING FOR NETWORK\nTIME SYNC...");
+            break;
+        default:
+            lv_label_set_text(s_block_title, "NO WIFI");
+            lv_label_set_text(s_block_detail, "RECONNECTING...");
+            break;
+    }
+}
+
+static void block_refresh(void) {
+    if (!services_blocked()) {
+        block_hide();
+        return;
+    }
+    uint32_t key;
+    if (!time_sync_is_valid()) {
+        if (!wifi_service_connected()) {
+            key = wifi_service_portal_active() ? 1 : 2;
+        } else {
+            key = 3;
+        }
+    } else {
+        key = 4;
+    }
+    block_show(key);
+}
+
+static void toast_show(const char *text, uint32_t color, uint32_t now) {
+    if (!s_toast_label) {
+        s_toast_label = label(s_scr, &lv_font_montserrat_14, COLOR_WHITE);
+        lv_obj_set_width(s_toast_label, 224);
+        lv_obj_set_style_text_align(s_toast_label, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_bg_color(s_toast_label, lv_color_hex(COLOR_BG), 0);
+        lv_obj_set_style_bg_opa(s_toast_label, LV_OPA_80, 0);
+        lv_obj_set_style_pad_all(s_toast_label, 3, 0);
+        lv_obj_set_pos(s_toast_label, 8, 56);
+    }
+    lv_obj_set_style_text_color(s_toast_label, lv_color_hex(color), 0);
+    lv_label_set_text(s_toast_label, text);
+    lv_obj_remove_flag(s_toast_label, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_toast_label);
+    s_toast_until_ms = now + 3000;
+}
+
+static void prompt_dismiss_box(void) {
+    if (s_prompt_box) {
+        lv_obj_delete(s_prompt_box);
+        s_prompt_box = NULL;
+        s_prompt_label = NULL;
+    }
+}
+
+static bool prompt_should_show(const sync_status_t *st) {
+    if (!st->prompt_visible || s_pet_view || services_blocked()) return false;
+    return s_model.state == POMODORO_IDLE || s_model.state == POMODORO_BREAK_PROMPT;
+}
+
+static void prompt_refresh(const sync_status_t *st) {
+    if (!st->prompt_visible) {
+        prompt_dismiss_box();
+        s_prompt_answered = false;
+        return;
+    }
+    if (s_prompt_answered || !prompt_should_show(st)) return;
+    if (!s_prompt_box) {
+        s_prompt_box = lv_obj_create(s_scr);
+        lv_obj_set_pos(s_prompt_box, 24, 108);
+        lv_obj_set_size(s_prompt_box, 192, 104);
+        lv_obj_set_style_bg_color(s_prompt_box, lv_color_hex(0x11151C), 0);
+        lv_obj_set_style_bg_opa(s_prompt_box, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(s_prompt_box, lv_color_hex(COLOR_RED), 0);
+        lv_obj_set_style_border_width(s_prompt_box, 2, 0);
+        lv_obj_set_style_radius(s_prompt_box, 8, 0);
+        lv_obj_set_style_pad_all(s_prompt_box, 6, 0);
+        lv_obj_clear_flag(s_prompt_box, LV_OBJ_FLAG_SCROLLABLE);
+        s_prompt_label = label(s_prompt_box, &lv_font_montserrat_14, COLOR_WHITE);
+        lv_obj_set_size(s_prompt_label, 180, 90);
+        lv_obj_set_style_text_align(s_prompt_label, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_center(s_prompt_label);
+    }
+    lv_label_set_text_fmt(s_prompt_label, "%d UNSYNCED %s\nSYNC TO DIDA365?\n\nOK: YES\nUP: NOT NOW",
+                          st->prompt_count,
+                          st->prompt_count == 1 ? "RECORD" : "RECORDS");
+    lv_obj_move_foreground(s_prompt_box);
+}
+
+static void poll_sync_ui(uint32_t time_ms) {
+    sync_status_t st;
+    sync_service_get_status(&st);
+    if (st.result_seq != s_seen_result_seq) {
+        s_seen_result_seq = st.result_seq;
+        const char *text = st.last_pass_ok
+                               ? "SYNC OK"
+                               : (st.last_pass_auth_error ? "AUTH ERROR" : "SYNC FAILED");
+        uint32_t color = st.last_pass_ok
+                             ? COLOR_GREEN
+                             : (st.last_pass_auth_error ? COLOR_YELLOW : COLOR_RED);
+        toast_show(text, color, time_ms);
+    }
+    if (s_toast_label && s_toast_until_ms != 0 && time_ms >= s_toast_until_ms) {
+        s_toast_until_ms = 0;
+        lv_obj_add_flag(s_toast_label, LV_OBJ_FLAG_HIDDEN);
+    }
+    prompt_refresh(&st);
+}
+
 static void timer_cb(lv_timer_t *timer) {
     (void)timer;
     uint64_t time_ms = now_ms();
     uint8_t stage_before = pomodoro_model_cat_stage(&s_model);
     pomodoro_event_t event = pomodoro_model_tick(&s_model, time_ms);
     if (event == POMODORO_EVENT_FOCUS_COMPLETE) {
+        uint32_t end_epoch = time_sync_now_epoch();
+        if (end_epoch != 0 && s_model.session_start_epoch != 0) {
+            uint32_t planned = pomodoro_model_focus_min(&s_model) * 60U;
+            uint32_t span = end_epoch > s_model.session_start_epoch
+                                ? end_epoch - s_model.session_start_epoch
+                                : planned;
+            uint32_t pause = span > planned ? span - planned : 0;
+            sync_service_on_focus_complete(s_model.session_start_epoch, end_epoch,
+                                           planned, pause,
+                                           pomodoro_model_focus_min(&s_model),
+                                           s_model.session_pause_count);
+        } else {
+            ESP_LOGW(TAG, "focus completed without valid wall clock; not recorded");
+        }
         persist();
         uint8_t stage_after = pomodoro_model_cat_stage(&s_model);
         play_tone(stage_after > stage_before ? TONE_LEVEL_UP : TONE_COMPLETE);
@@ -561,6 +761,9 @@ static void timer_cb(lv_timer_t *timer) {
         set_hidden(s_heart, false);
     }
 
+    block_refresh();
+    poll_sync_ui((uint32_t)time_ms);
+
     static uint32_t battery_ticks;
     if (++battery_ticks >= 150) {
         battery_ticks = 0;
@@ -577,6 +780,21 @@ void demo_pomodoro_enter(void) {
     s_last_sec = UINT32_MAX;
     s_save_bucket = UINT32_MAX;
     s_drawn_stage = UINT8_MAX;
+    s_block_box = NULL;
+    s_block_title = NULL;
+    s_block_detail = NULL;
+    s_block_qr = NULL;
+    s_block_key = 0;
+    s_toast_label = NULL;
+    s_toast_until_ms = 0;
+    s_prompt_box = NULL;
+    s_prompt_label = NULL;
+    s_prompt_answered = false;
+    {
+        sync_status_t st;
+        sync_service_get_status(&st);
+        s_seen_result_seq = st.result_seq;
+    }
     if (s_battery_ok) s_battery_soc = bsp_battery_soc();
 
     s_scr = lv_obj_create(NULL);
@@ -638,6 +856,7 @@ void demo_pomodoro_enter(void) {
 
     draw_cat_if_needed();
     refresh_ui();
+    block_refresh();
     s_timer = lv_timer_create(timer_cb, 200, NULL);
     lv_mem_monitor_t memory_after;
     lv_mem_monitor(&memory_after);
@@ -664,9 +883,30 @@ void demo_pomodoro_exit(void) {
     s_title = s_ring = s_tick_layer = NULL;
     s_tomato = s_time_label = s_state_label = s_growth_label = NULL;
     s_growth_bar = s_action_icon = s_cat = s_heart = s_pet_stats = NULL;
+    s_block_box = s_block_title = s_block_detail = s_block_qr = NULL;
+    s_block_key = 0;
+    s_toast_label = NULL;
+    s_toast_until_ms = 0;
+    s_prompt_box = s_prompt_label = NULL;
+    s_prompt_answered = false;
 }
 
 void demo_pomodoro_key(bsp_btn_t btn, bsp_btn_ev_t ev) {
+    if (services_blocked()) return;
+
+    if (s_prompt_box) {
+        if (ev == BSP_BTN_CLICK && btn == BSP_BTN_OK) {
+            sync_service_prompt_answer(true);
+            prompt_dismiss_box();
+            s_prompt_answered = true;
+        } else if (ev == BSP_BTN_CLICK && btn == BSP_BTN_UP) {
+            sync_service_prompt_answer(false);
+            prompt_dismiss_box();
+            s_prompt_answered = true;
+        }
+        return;
+    }
+
     if (s_pet_view) {
         if (btn == BSP_BTN_OK && (ev == BSP_BTN_CLICK || ev == BSP_BTN_DOUBLE)) {
             set_pet_view(false);
@@ -691,7 +931,10 @@ void demo_pomodoro_key(bsp_btn_t btn, bsp_btn_ev_t ev) {
     switch (s_model.state) {
         case POMODORO_IDLE:
             if (btn == BSP_BTN_OK) {
-                changed = pomodoro_model_start_focus(&s_model, time_ms);
+                uint32_t epoch = time_sync_now_epoch();
+                if (epoch != 0 && wifi_service_connected()) {
+                    changed = pomodoro_model_start_focus_at(&s_model, time_ms, epoch);
+                }
                 if (changed) play_tone(TONE_START);
             } else if (btn == BSP_BTN_UP) {
                 changed = pomodoro_model_select_duration(&s_model, -1);
