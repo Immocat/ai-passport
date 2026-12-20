@@ -17,8 +17,17 @@ Extend the offline cat-themed Pomodoro app on FoloToy AI Passport (ESP32-C3) so 
 4. Logging and syncing never affect the cat growth system; the cat state stays
    in its existing NVS store and remains independent.
 
-Future flags (explicitly out of scope for v1): linking a `taskId`, using
-`type=timing` instead of `pomodoro`, non-Beijing timezones.
+Future flags / known limitations (explicitly deferred, out of scope for v1):
+
+- linking a `taskId` and showing task names in Chinese (will require adding
+  Chinese font assets on the device screen);
+- using `type=timing` instead of `pomodoro`;
+- non-Beijing timezones;
+- full QR-code + phone-browser-redirect OAuth authorization on the device. The
+  **final firmware must support this flow** (same UX as the reference `.bin`
+  the user showed); during development v1 uses a personal API token for fast
+  debugging. Both auth methods stay in the design and are selected by build
+  configuration.
 
 ## 2. v1 Requirements (agreed so far)
 
@@ -33,9 +42,11 @@ Future flags (explicitly out of scope for v1): linking a `taskId`, using
 | R7 | If Wi-Fi is available at completion, sync automatically and show `Sync OK` / `Sync failed` on screen. If sync fails, the record stays pending. |
 | R8 | When Wi-Fi becomes available and pending records exist, ask the user whether to sync them; yes syncs all pending (oldest first), no keeps them offline. |
 | R9 | Dida request for v1: `type=0` (pomodoro), `startTime`/`endTime` in Beijing time (`+0800`), `duration` = active focus seconds, `pauseDuration` = total paused seconds, no `taskId`, empty `note` (field omitted). |
-| R10 | Device clock is synchronized via SNTP at every boot, before the Pomodoro app can be used. Any case without a valid wall clock is dropped: no local record, no sync. |
+| R10 | Device clock is synchronized via SNTP at every boot, before the Pomodoro app can be used. **If Wi-Fi or SNTP fails, the Pomo app is completely blocked**: the user cannot enter/start a timer, no record is created. |
 | R11 | Logging/sync failures never block or alter timer behaviour, rewards, or the cat system. |
-| R12 | Wi-Fi provisioning and Dida365 linking follow the two-QR flow seen in the reference firmware: (1) device SoftAP captive portal at `192.168.4.1` to configure 2.4 GHz Wi-Fi; (2) once online, a device LAN page/QR that starts Dida365 OAuth PKCE authorization in the phone browser and receives the callback. |
+| R12 | Wi-Fi provisioning uses the SoftAP captive portal at `192.168.4.1` with a screen QR code (reference flow). Dida365 auth: **v1 development uses a personal API token** (Bearer) supplied via local build configuration (no token-entry UI); the **final build must also support the QR-code + phone-browser OAuth PKCE redirect flow** shown in the reference firmware. Both methods are kept, chosen by build configuration. |
+| R13 | Device UI is **English only** for v1. Flag for later: Chinese font assets will be needed when `taskId` support / Chinese task-name display is added. (Phone-hosted config pages may still be Chinese.) |
+| R14 | No re-linking / re-provisioning / settings UI in v1 (no extra main-menu entry). The API token is set at build time; there is no in-device auth flow in v1. |
 
 ## 3. Verified Facts
 
@@ -143,8 +154,11 @@ Future flags (explicitly out of scope for v1): linking a `taskId`, using
 - At boot: connect to saved Wi-Fi (or enter provisioning), run SNTP
   (`esp_netif_sntp`, `ntp.aliyun.com`, optional `ntp.ntsc.ac.cn` fallback),
   wait for a valid system time before allowing a Pomodoro to start. Show a
-  waiting state ("Waiting for time sync"); if Wi-Fi/time never arrives, Pomo
-  cannot start (R10; fallback behaviour is an open question).
+  waiting state ("Waiting for Wi-Fi" / "Waiting for time sync"); if Wi-Fi or
+  time never arrives, Pomo is completely blocked (R10).
+- If Wi-Fi drops mid-session after the countdown has started, the countdown
+  continues and the completed record is stored locally; it is synced later
+  via the pending prompt.
 - While running, durations are measured with `esp_timer` monotonic time; wall
   clock timestamps derive from the SNTP-synced clock. One SNTP sync per boot is
   enough for ±1 s accuracy over a 45-minute session; no resync per record.
@@ -163,16 +177,28 @@ Future flags (explicitly out of scope for v1): linking a `taskId`, using
    phone picks a 2.4 GHz SSID and enters the password, device saves to NVS
    (`wifi` namespace, multi-SSID) and joins. Reuse/vendor `esp-wifi-connect`
    (MIT) or port a minimal C equivalent; decide after a RAM/flash spike.
-2. **Dida365 linking** (OAuth PKCE): device serves a local page on its LAN IP
-   with a QR; phone (same Wi-Fi) opens it; page/HTTP 302 goes to
-   `https://dida365.com/oauth/authorize` with PKCE `S256`, `state`, scopes
-   `tasks:write tasks:read`; callback on device exchanges the code at
-   `https://dida365.com/oauth/token`; access token stored in NVS
-   (namespace e.g. `dida_auth`). On 401/403 mark auth invalid and show the
-   re-link flow.
-3. **Wi-Fi availability policy**: connect on demand (boot, completion when
-   pending/auth needed, and pending prompts). Keep Wi-Fi off during idle
-   countdown for battery.
+2. **Dida365 auth (two methods kept):**
+   - **v1 development (current):** personal API 口令 Bearer token (Dida web →
+     Settings → Account & Security → API 口令), supplied through a gitignored
+     local build configuration (Kconfig/sdkconfig, never committed) and stored
+     in NVS. No OAuth page, no token-entry UI, no re-linking UI. On 401/403
+     the sync fails with an auth error and records stay pending; recovery is
+     updating the token config and reflashing.
+   - **Final firmware:** the QR + phone-browser OAuth PKCE flow from the
+     reference `.bin`: device is on home Wi-Fi and serves a local LAN page with
+     a QR; phone scans it and is redirected to
+     `https://dida365.com/oauth/authorize` (PKCE `S256`, `state`, scopes
+     `tasks:write tasks:read`); Dida redirects back to the device callback;
+     device exchanges the code at `https://dida365.com/oauth/token`; access
+     token stored in NVS. Requires registering a Dida developer app
+     (`client_id` + redirect URI) — see open questions.
+   - Both methods end up as `Authorization: Bearer <token>` for API calls; a
+     build-time switch selects token-source (config/NVS API token vs OAuth
+     token from NVS).
+3. **Wi-Fi availability policy:** Wi-Fi is mandatory for Pomo. At boot the
+   device connects to saved Wi-Fi and runs SNTP; if no saved network connects
+   it shows the `192.168.4.1` provisioning portal. Wi-Fi may be turned off
+   during idle countdown for battery (or kept on — Phase 2 decision).
 
 ## 7. Sync Behaviour
 
@@ -190,11 +216,17 @@ Future flags (explicitly out of scope for v1): linking a `taskId`, using
       automatically, shown in status);
     - 5xx/429/network → retry on later sync with backoff.
 - Pending prompt: when Wi-Fi is connected, time synced, token valid, and
-  pending records exist, show `N unsynced records. Sync to Dida365?`
-  OK = sync all oldest-first; long-press OK = not now (keep offline).
-  Trigger points (proposed): at boot after connect, and after a completed
-  session if pending records remain; never repeatedly nag in the same
-  connection.
+  pending records exist, show `1 unsynced record. Sync to Dida365?` /
+  `N unsynced records. Sync to Dida365?` OK = sync all oldest-first;
+  long-press OK = not now (keep offline).
+  Proposed trigger points:
+  1. **Boot-after-connect:** after boot Wi-Fi+SNTP succeed, pending records
+     exist (e.g. from a previous failed sync or a mid-session Wi-Fi drop), and
+     the prompt was not already declined for this connection.
+  2. **After-completion-while-pending:** a focus session completes and, after
+     the automatic sync attempt, one or more records remain unsynced.
+  Declining suppresses the prompt until the next boot / next Wi-Fi connection;
+  with zero pending records no prompt is ever shown.
 - User confirmation, progress (`Syncing 2/5`), and result summary screens use
   the existing 3-button UI; all network work runs in a worker task and never
   blocks LVGL/audio.
@@ -211,13 +243,17 @@ Future flags (explicitly out of scope for v1): linking a `taskId`, using
 - `main/time_sync.c/.h` — SNTP + valid flag + Beijing-time formatting.
 - `main/wifi_provision.c/.h` — wrapper around vendored `esp-wifi-connect`
   (or minimal portal).
-- `main/dida_oauth.c/.h` — PKCE URL generation, callback handler, token
-  exchange, token storage.
+- `main/dida_auth.c/.h` — active auth provider abstraction: API-token source
+  (build config → NVS) for v1; OAuth token stored in NVS later.
+- `main/dida_oauth.c/.h` (final-firmware phase, not in initial dev build) —
+  PKCE URL generation, callback handler, token exchange, device local page
+  with QR for the browser-redirect authorization flow.
 - `main/dida_client.c/.h` — `POST /focus` payload builder + HTTP/TLS call +
   response/error classification; pure formatting helpers host-testable.
 - `main/sync_service.c/.h` — worker task and sync state machine.
-- `main/demo_pomodoro.c` / `main/ui_pixel.*` — waiting/time-sync state, sync
-  toasts, unsynced prompt, Wi-Fi/Dida setup screens with QR.
+- `main/demo_pomodoro.c` / `main/ui_pixel.*` — blocked waiting states
+  (Wi-Fi/time), sync toasts, unsynced prompt, first-boot Wi-Fi provisioning
+  screen with QR; OAuth QR screen deferred to the OAuth phase.
 - `partitions.csv` + `sdkconfig.defaults` — new partition, Wi-Fi/HTTP/TLS/QR
   config. Enabling `LV_USE_QRCODE` (or a small QR encoder) for setup screens.
 - Partition/log/auth NVS namespaces are separate from cat state.
@@ -239,40 +275,46 @@ Future flags (explicitly out of scope for v1): linking a `taskId`, using
 
 ## 10. Implementation Phases
 
-- **Phase 0 — API spike (PC only):** obtain a token (developer app or API
-  token), exercise `POST /open/v1/focus` with curl/CLI: no `taskId`, 15/25/45
-  min, `pauseDuration`, `duration`, `status`, old timestamps; confirm OAuth
-  redirect URI rules and token lifetime; inspect reference `.bin` if provided.
+- **Phase 0 — API spike (PC only):** using the user's personal API token
+  (never committed), exercise `POST /open/v1/focus` with curl/CLI: no `taskId`,
+  15/25/45 min, `pauseDuration`, `duration`, `status`, old timestamps; confirm
+  token lifetime; inspect reference `.bin` if provided.
 - **Phase 1 — Partition + local log + session metadata:** custom
   `partitions.csv`, `pomodoro_log`, state-blob v2, host tests, completion hook.
-- **Phase 2 — Wi-Fi provisioning + SNTP + boot gating + memory measurement.**
-- **Phase 3 — Dida OAuth PKCE linking + token storage + re-link flow.**
+- **Phase 2 — Wi-Fi provisioning + SNTP + blocked-Pomo gating + memory
+  measurement.**
+- **Phase 3 — Auth v1 (API token):** token from local build config into NVS,
+  Bearer header, 401/403 handling. No auth UI.
 - **Phase 4 — Dida client + sync worker + auto-sync/toast + pending prompt +
   retry/reconcile + delete-after-sync.**
-- **Phase 5 — UX polish, docs, full hardware validation.**
+- **Phase 5 — Final OAuth authorization:** implement/verify the QR +
+  phone-browser OAuth PKCE redirect flow as a build option, keeping API-token
+  mode; requires the developer app / redirect URI decision and hardware test.
+- **Phase 6 — Docs, UX polish, full hardware validation.**
 
-## 11. Open Questions (need decisions)
+## 11. Decisions & Remaining Open Questions
 
-1. **OAuth client / developer account:** full OAuth needs a registered Dida
-   application (client_id + redirect URI), normally created at
-   `developer.dida365.com` (free, self-service — to confirm). Are you willing
-   to register one? If the redirect URI must be an exact pre-registered URL,
-   a dynamic LAN device IP will not work; fallback would be a personal API
-   口令 token entered via the device's local setup page (no developer account).
-   Can you share the reference `.bin` path so we can inspect how it handled
-   OAuth?
-2. **Device UI language:** the current firmware has only Montserrat (no
-   Chinese glyphs). Is English-only device text acceptable for v1 (phone web
-   pages in Chinese), or do you want Chinese on the 240×320 screen too (needs
-   Chinese font assets)?
-3. **When Wi-Fi or SNTP fails at boot:** should Pomo be fully blocked until
-   time sync succeeds (as stated), or usable without logging? Proposed:
-   blocked with a clear "Waiting for Wi-Fi / time sync" screen.
-4. **Pending prompt cadence:** proposed trigger points are "after Wi-Fi
-   connects at boot" and "after a completion while records remain"; declining
-   suppresses the prompt until the next boot/connection. OK?
-5. **Setup entry point:** to re-provision Wi-Fi or re-link Dida from an
-   already-configured device, add a 6th main-menu entry (e.g. "Dida") showing
-   status/actions, or use a button combo on the Pomo screen?
-6. **Per-pause local detail:** v1 keeps only total pause seconds + count in
-   the record (no per-pause timestamps). Confirm that's enough.
+### Resolved (2026-12-20)
+
+- **Auth strategy:** v1 development uses a personal API token (Bearer),
+  supplied from local build configuration; final firmware must also support
+  the QR-code + phone-browser OAuth PKCE authorization flow shown in the
+  reference `.bin`. Both stay in the design.
+- **Device UI language:** English only for v1; later flag: Chinese font assets
+  needed when `taskId` / Chinese task names are added.
+- **Wi-Fi/SNTP failure:** fully block the Pomodoro app; it must not proceed.
+- **Re-linking / setup entry:** none in v1; token comes from build config, no
+  extra menu entry.
+- **Per-pause local detail:** v1 stores total pause seconds + count only.
+
+### Still open
+
+1. **Pending prompt cadence:** confirm the two trigger points described in
+   Section 7 (boot-after-connect and after-completion-while-pending), with
+   declining suppressing prompts until the next boot/connection.
+2. **Final OAuth (Phase 5, not blocking dev):** register a Dida developer app
+   to obtain `client_id` and decide the redirect URI strategy for the device's
+   LAN page; sharing the reference `.bin` path would let us inspect how that
+   firmware solved the redirect.
+3. **Phase 0 test token:** the user provides the personal API token (set only
+   in local/gitignored config, never committed).
