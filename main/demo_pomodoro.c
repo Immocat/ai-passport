@@ -579,19 +579,24 @@ static void block_show(uint32_t key) {
     lv_obj_set_pos(s_block_detail, 5, 100);
 
     char url[64] = {0};
-    char detail[160];
+    char detail[224];
     switch (key) {
         case 1: {
+            char ssid[33] = {0};
+            char qr_data[64];
+            wifi_service_get_portal_ssid(ssid, sizeof(ssid));
+            if (ssid[0] == '\0') snprintf(ssid, sizeof(ssid), "FoloToy-AI-Passport");
             wifi_service_get_portal_url(url, sizeof(url));
+            snprintf(qr_data, sizeof(qr_data), "WIFI:T:nopass;S:%s;;", ssid);
             lv_label_set_text(s_block_title, "WIFI SETUP");
             snprintf(detail, sizeof(detail),
-                     "SCAN QR, CONNECT TO\n2.4GHZ WIFI, THEN\nRETURN HERE\n\n%s", url);
+                     "SCAN TO JOIN DEVICE\nHOTSPOT \"%s\"\nTHEN OPEN\n%s", ssid, url);
             lv_label_set_text(s_block_detail, detail);
             s_block_qr = lv_qrcode_create(s_block_box);
             lv_qrcode_set_size(s_block_qr, 128);
             lv_qrcode_set_dark_color(s_block_qr, lv_color_hex(0x050608));
             lv_qrcode_set_light_color(s_block_qr, lv_color_hex(0xFFFFFF));
-            lv_qrcode_set_data(s_block_qr, url);
+            lv_qrcode_set_data(s_block_qr, qr_data);
             lv_obj_set_pos(s_block_qr, (240 - 128) / 2, 165);
             break;
         }
