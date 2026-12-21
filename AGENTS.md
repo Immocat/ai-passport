@@ -1,45 +1,116 @@
-# Repository Guidelines
+<p align="right">
+  <a href="AGENTS.zh_CN.md">简体中文</a> · <strong>English</strong>
+</p>
 
-## Project Structure & Module Organization
+# Repository Guidelines for AI Agents
 
-This repository is an ESP-IDF BSP and hardware demonstration for the ESP32-C3-based FoloToy AI Passport.
+This file is the only mandatory entry point for AI-assisted work in this repository. Read task-specific documents from the routing table below; do not load every README by default.
 
-- `components/bsp/include/`: public BSP APIs and the hardware pin/configuration source of truth (`bsp_pins.h`).
-- `components/bsp/src/`: display, button, audio, battery, and shared-I2C implementations.
-- `main/`: the LVGL menu and independent `demo_*.c` hardware validation pages. New demos should implement the `enter`, `exit`, and `key` interface declared in `demo.h`.
-- `sdkconfig.defaults`: reproducible target, console, LVGL, and memory defaults.
-- `README.md`: wiring, known hardware traps, and the required on-device acceptance checklist.
+## Required AI skills
 
-Keep reusable hardware logic in `components/bsp`; keep board demonstration and UI behavior in `main`.
+The following five skills are required for AI-assisted development in this repository:
+`passport-develop`, `passport-setup`, `passport-build`, `passport-device-test`, and
+`passport-debug`. Their maintained sources are under `skills/`.
 
-## Build, Test, and Development Commands
+Before starting development, the AI must check that all five are installed and
+available in its current environment. If any are missing, the AI must choose an
+appropriate installation method for its tool and environment, perform the
+installation, and verify availability itself. Do not wait for the user to request
+installation or make the user choose the method or run installation commands.
+No particular script, installation directory, or AI client is mandatory.
 
-Use ESP-IDF 5.5.x:
+Respect the environment's approval requirements and preserve existing skills
+and user configuration. If permissions, conflicts, or platform limitations prevent
+installation, explain the blocker and request only the necessary user action;
+do not claim installation succeeded. Having all five available does not mean
+loading or invoking all five for every task: use only the matching skills, and
+retain the separate authorization requirements for flashing, Git writes, and publishing.
+
+## Project and safety baseline
+
+- Target: ESP32-C3, 8 MB Flash, no PSRAM, ESP-IDF 5.5.3.
+- Keep the repository's default partition table minimal: NVS, PHY data, and
+  one factory application spanning the rest of the 8 MB Flash. User firmware
+  may deliberately change this layout; validate the resulting table and do not
+  turn product-specific partitions into mandatory template contracts.
+- Preserve existing user changes. Start with `git status --short --branch`; never overwrite or clean unrelated files.
+- Flashing new firmware does not require backing up the firmware already on the device; do not make a Flash readback a prerequisite. This does not guarantee preservation of user data or authorize a full-chip erase. Follow the [flashing and data policy](docs/development/engineering/firmware-layout.md#flashing-and-stored-data).
+- Hardware facts follow this priority: product specifications and measured results → `components/bsp/include/bsp_pins.h` → BSP headers and implementation → hardware guide → README/demo code. If a task requires a hardware detail not defined by these sources, ask the user instead of guessing.
+- Reusable board logic belongs in `components/bsp`; pages, state machines, animations, and application tasks belong in `main`.
+- Derivative applications must redesign and implement their own UI. Reusing the current demo test menu, screens, or visual shell is prohibited; renaming, recoloring, or adding a feature to that shell does not count as a redesign. BSP APIs and non-UI logic remain reusable. See the [mandatory UI redesign rule](docs/development/ai-guide.md#mandatory-ui-redesign-for-derivative-applications).
+- LVGL is not thread-safe. Code outside the LVGL task must hold `bsp_lvgl_lock()` while accessing LVGL objects.
+- Before adding Chinese UI text, follow the [font checklist](docs/development/engineering/coding-conventions.md#chinese-fonts-and-missing-glyphs). The default Montserrat fonts have no Chinese glyphs; UTF-8 and a successful build do not prove display support. Verify glyph coverage, widget font selection, and on-device rendering.
+- Button callbacks must stay non-blocking. Audio, storage, networking, and other slow operations belong in worker tasks.
+- A demo must stop every task, timer, callback, and event handler that can access its UI before deleting the screen.
+- Keep testable state machines, protocols, timing, and layout calculations independent from ESP-IDF/LVGL and cover them with host tests.
+- Never commit credentials, device QR secrets, private keys, personal data, or unsanitized logs.
+- Every maintained Markdown document outside the root README set uses English at its default `.md` path and Simplified Chinese in a paired `.zh_CN.md` file. Keep both versions aligned and retain reciprocal language links. This includes other root Markdown such as `AGENTS.md`. Root README files are exempt: `README.md` may use any language, and any number of `README.<tag>.md` versions may coexist; when multiple versions exist, keep every language link valid and reciprocal.
+- Root README scope follows the branch model. The `main` README catalogs the applications hosted on other branches; when development happens directly on `main`, it describes `main`'s own functionality instead. Every other branch's root README describes only that branch's application and must not list or advertise other branches' applications.
+
+## Task-specific context routing
+
+| Task | Read before editing |
+| --- | --- |
+| Any code change | `docs/development/ai-guide.md`, relevant headers and neighboring implementation |
+| Application workflow or core skill setup | `skills/README.md`; ensure the five required skills are available, then use only the matching skill |
+| Environment bootstrap or missing toolchain | `docs/development/engineering/environment-setup.md` |
+| BSP, pins, buses, display, audio, battery | `docs/hardware-design/AI_HARDWARE_DEVELOPMENT_GUIDE.md`, `components/bsp/include/bsp_pins.h` |
+| Demo or menu | `main/demo.h`, `main/main.c`, the nearest `main/demo_*.c` implementation |
+| Chinese UI text or fonts | `docs/development/engineering/lvgl-chinese-fonts.md`, the application's font assets, configuration, and widget styles |
+| Wi-Fi connection or Bluetooth provisioning | `docs/development/engineering/wifi-provisioning.md`, the referenced `demo/blufi-provisioning` implementation |
+| Build, test, dependencies, partitions | `docs/development/engineering/build-and-test.md`, `docs/development/engineering/firmware-layout.md`, `sdkconfig.defaults`, `partitions.csv` |
+| CI or release | the matching file in `docs/development/ci/CI-*.md` and `.github/workflows/` |
+| Project completion | `docs/development/release/project-completion.md` (then the `issue-suggestions` or `experience-pr` skill) |
+| Documentation | `docs/contribution/doc-conventions.md`, `docs/README.md` |
+| Commit or PR | `docs/contribution/commit-and-pr.md` |
+
+Use `docs/README.md` for the product overview and the documentation index. For the detailed AI development workflow — context setup, source-of-truth priority, application/BSP boundary, runtime invariants, material placement, and delivery format — read `docs/development/ai-guide.md`. Fork-specific workflow is in `docs/fork-guide.md` and is not required for ordinary upstream development.
+
+## Required validation and delivery
+
+Run the smallest relevant check while iterating, then run the complete gate before delivery:
 
 ```bash
-get_idf553                    # Enter the repository's ESP-IDF 5.5.3 environment (if defined)
-idf.py set-target esp32c3     # Configure a fresh checkout
-idf.py build                  # Compile firmware and validate dependencies
-idf.py flash monitor          # Flash the connected board and open logs
-idf.py fullclean              # Remove generated build state when configuration is stale
+./tools/validate.sh --static    # repository checks + host tests
+./tools/validate.sh --firmware  # ESP-IDF build + merged-image verification
+./tools/validate.sh             # complete gate
 ```
 
-There is no host-side automated test suite currently. Treat a clean `idf.py build` as the minimum check, then run every applicable item in the README acceptance checklist on real hardware.
+The complete gate requires an activated ESP-IDF 5.5.3 environment. Do not describe a successful build as hardware validation. Final delivery must report these fields separately:
 
-### Local toolchain on this Windows machine
+```text
+Build: PASS / FAIL / NOT RUN
+Host tests: PASS / FAIL / NOT RUN
+Device tests: PASS / FAIL / NOT RUN
+Unverified: remaining board, instrument, or user checks
+```
 
-ESP-IDF 5.5.3 is installed locally (not on the system PATH), and the `get_idf553`
-shortcut does not exist here. Installed locations:
+After each complete implementation of a user-requested firmware change,
+proactively ask whether to flash it to the device for testing; do not wait for
+a release request. If no device is detected, ask the user to turn it on and
+connect it to a computer USB port with a data-capable cable. Follow the
+[on-device testing handoff](docs/development/ai-guide.md#offer-on-device-testing)
+and obtain approval before flashing; detection alone is not consent.
 
-- ESP-IDF: `C:\Espressif\frameworks\esp-idf-v5.5.3`
-- Toolchain and tools: `C:\Espressif\tools` (`IDF_TOOLS_PATH=C:\Espressif`)
-- ESP-IDF Python environment (Python 3.12): `C:\Espressif\python_env\idf5.5_py3.12_env`
+Create commits and push only when the user requests them or the active workflow explicitly requires them. Ordinary feature, application, and documentation pull requests must not edit `docs/CHANGELOG.md` or `docs/CHANGELOG.zh_CN.md`; describe user-visible behavior, compatibility, and release-flow impact in the pull-request body and authoritative documentation instead. During release preparation, the release maintainer aggregates merged user-visible changes into both changelog files before creating the tag.
 
-Activate the toolchain from PowerShell before running `idf.py` or `esptool`:
+Community guidance is in `.github/CONTRIBUTING.md`, `.github/CODE_OF_CONDUCT.md`, `.github/SECURITY.md`, and `.github/SUPPORT.md`.
+
+## Local machine notes (this Windows checkout)
+
+This checkout is for the `feature/immo-dev` cat-themed Pomodoro + Dida365 sync
+work. Machine-specific setup that upstream documentation does not cover:
+
+- ESP-IDF 5.5.3 is installed locally (not on PATH); `get_idf553` does not exist:
+  - ESP-IDF: `C:\Espressif\frameworks\esp-idf-v5.5.3`
+  - Tools: `C:\Espressif\tools` (`IDF_TOOLS_PATH=C:\Espressif`)
+  - Python env (3.12): `C:\Espressif\python_env\idf5.5_py3.12_env`
+- Activate from PowerShell (clear `MSYSTEM` when launched from a Git Bash-derived
+  shell; `idf_tools.py`/`export.sh` abort in Git Bash):
 
 ```powershell
 Set-Location '<repo>'
-$env:MSYSTEM = $null   # required when launched from a Git Bash-derived shell
+$env:MSYSTEM = $null
 $env:IDF_TOOLS_PATH = 'C:\Espressif'
 $env:IDF_PATH = 'C:\Espressif\frameworks\esp-idf-v5.5.3'
 $env:IDF_PYTHON_ENV_PATH = 'C:\Espressif\python_env\idf5.5_py3.12_env'
@@ -49,52 +120,16 @@ idf.py set-target esp32c3
 idf.py build
 ```
 
-Notes:
-
-- Do not run `idf_tools.py` or `export.sh` directly in Git Bash; it aborts with `MSys/Mingw is not supported` because `MSYSTEM` is set. Use PowerShell as above.
-- The system default `python` is 3.14, which has no ESP-IDF environment; always set `IDF_PYTHON_ENV_PATH` to the 3.12 env above.
-- Build outputs: `build/FoloToy-AI-Passport.bin` (app, offset `0x10000`), `build/bootloader/bootloader.bin` (`0x0`), and `build/partition_table/partition-table.bin` (`0x8000`).
-- To create a single full-flash image for flashing at `0x0` or uploading to the browser simulator, `idf.py merge-bin` fails here because `flash_args` uses `--flash_size detect`, which esptool's `merge_bin` rejects. Run esptool directly from `build/`:
-
-```powershell
-cd build
-C:\Espressif\python_env\idf5.5_py3.12_env\Scripts\python.exe -m esptool --chip esp32c3 merge_bin -o merged-binary.bin -f raw --flash_mode dio --flash_freq 80m --flash_size 4MB 0x0 bootloader/bootloader.bin 0x8000 partition_table/partition-table.bin 0x10000 FoloToy-AI-Passport.bin
-```
-
-- To flash a merged image to a connected board: `C:\Espressif\python_env\idf5.5_py3.12_env\Scripts\python.exe -m esptool --chip esp32c3 -p COMx -b 460800 write_flash 0x0 build\merged-binary.bin` (replace `COMx` with the port that appears under Device Manager → Ports after plugging in the board).
-- Dida365 sync development build: the personal API token is read from Kconfig `CONFIG_DIDA365_API_TOKEN`. Set it only in the gitignored `sdkconfig` after `idf.py set-target` (source file: `<local-secrets>/dida365_api_token.txt`); never commit the token. See `docs/PLAN_DIDA365_SYNC.md` for the sync design and status.
-
-### Browser simulator on this Windows machine
-
-The FoloToy Passport web simulator is cloned next to this repository at
-`<simulator-checkout>`
-(upstream: `https://github.com/FoloToy/FoloToy-Passport-Simulator`). It emulates
-the ESP32-C3 board (ST7789P3 screen, buttons, audio) in the browser; the CW2017
-battery gauge and BLE are not emulated.
-
-Run it (Node.js 20+ required):
-
-```powershell
-Set-Location '<simulator-checkout>'
-npm run prepare:emulator   # only needed once, or after simulator updates
-npm start
-```
-
-Open http://127.0.0.1:4190, click **上传固件** (Upload firmware), and select the
-full-flash merged image from this repository (`build/merged-binary.bin` built
-locally, or the prebuilt `releases/*-merged.bin`). Local uploads require the
-`npm start` dev server. Keyboard controls: `↑` = UP, `↓` = DOWN, `Enter` = OK.
-The uploaded firmware only lives in the browser tab; refreshing restores the
-default firmware.
-
-## Coding Style & Naming Conventions
-
-Write C using four-space indentation and K&R-style braces, following nearby files. Use `snake_case` for functions and locals, `BSP_*` for public hardware constants, and `s_` for file-local state. Keep BSP APIs prefixed with `bsp_`; name demo entry points `demo_<feature>_<action>`. Prefer `static` for internal symbols. UI text stays English; explanatory comments may be Chinese. Preserve comments documenting hardware-specific register values and memory constraints.
-
-## Testing Guidelines
-
-Before submitting, build from the repository root and inspect warnings. On hardware, verify menu navigation and the affected Display, Button, Audio, or Battery page. For pin, display-rotation, codec-clock, ADC, or DMA changes, explicitly record the observed hardware result in the PR. Do not increase LVGL buffers or audio allocations without checking ESP32-C3 internal RAM usage; the board has no PSRAM.
-
-## Commit & Pull Request Guidelines
-
-History follows Conventional Commit-style subjects such as `feat(bsp): ...`, `feat(demo): ...`, `fix(bsp): ...`, and `docs: ...`. Keep commits focused by subsystem. Pull requests should explain the hardware/revision tested, summarize behavior changes, list build and on-device results, and include photos or screenshots for display changes. Link related issues and call out wiring, pin-map, or compatibility impacts.
+- The system default `python` is 3.14 and has no ESP-IDF environment; always set
+  `IDF_PYTHON_ENV_PATH` to the 3.12 env above.
+- Dida365 sync development build: the personal API token is read from Kconfig
+  `CONFIG_DIDA365_API_TOKEN`. Set it only in the gitignored `sdkconfig`
+  (source: `<local-secrets>/dida365_api_token.txt`);
+  never commit it. Design and status: `docs/PLAN_DIDA365_SYNC.md`.
+- Flashing to a connected board (COMx from Device Manager → Ports):
+  `C:\Espressif\python_env\idf5.5_py3.12_env\Scripts\python.exe -m esptool --chip esp32c3 -p COMx -b 460800 write_flash 0x0 build\merged-binary.bin`
+  (generate `build/merged-binary.bin` with `idf.py merge-bin` or esptool).
+- Browser simulator clone:
+  `<simulator-checkout>`
+  (`npm run prepare:emulator` once, then `npm start`; open http://127.0.0.1:4190,
+  upload `build/merged-binary.bin`).
