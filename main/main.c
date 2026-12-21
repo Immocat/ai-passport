@@ -50,6 +50,15 @@ static const demo_entry_t DEMOS[] = {
 #define DEMO_COUNT (sizeof(DEMOS) / sizeof(DEMOS[0]))
 #define INPUT_QUEUE_DEPTH 8
 
+// Default application of this firmware: the cat Pomodoro timer with Dida365 sync.
+// The device boots straight into it; long-press OK still exits to the demo menu.
+static int default_demo_index(void) {
+    for (size_t i = 0; i < DEMO_COUNT; i++) {
+        if (DEMOS[i].enter == demo_pomodoro_enter) return (int)i;
+    }
+    return -1;
+}
+
 typedef struct {
     bsp_btn_t btn;
     bsp_btn_ev_t event;
@@ -284,7 +293,15 @@ void app_main(void) {
     demo_pomodoro_prepare(s_ok[2], s_ok[3]);           // 音效、电量均可软降级
 
     if (bsp_lvgl_lock(1000)) {
-        enter_menu();
+        const int default_index = default_demo_index();
+        if (default_index >= 0 && s_ok[default_index]) {
+            s_navigation.selected = (size_t)default_index;
+            s_navigation.active = default_index;
+            DEMOS[default_index].enter();
+            ESP_LOGI(TAG, "默认应用: Pomo (Dida365 sync); 长按 OK 返回菜单");
+        } else {
+            enter_menu();
+        }
         bsp_lvgl_unlock();
         s_input_ready = true;
     }
