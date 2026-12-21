@@ -96,40 +96,4 @@ Create commits and push only when the user requests them or the active workflow 
 
 Community guidance is in `.github/CONTRIBUTING.md`, `.github/CODE_OF_CONDUCT.md`, `.github/SECURITY.md`, and `.github/SUPPORT.md`.
 
-## Local machine notes (this Windows checkout)
-
-This checkout is for the `feature/immo-dev` cat-themed Pomodoro + Dida365 sync
-work. Machine-specific setup that upstream documentation does not cover:
-
-- ESP-IDF 5.5.3 is installed locally (not on PATH); `get_idf553` does not exist:
-  - ESP-IDF: `C:\Espressif\frameworks\esp-idf-v5.5.3`
-  - Tools: `C:\Espressif\tools` (`IDF_TOOLS_PATH=C:\Espressif`)
-  - Python env (3.12): `C:\Espressif\python_env\idf5.5_py3.12_env`
-- Activate from PowerShell (clear `MSYSTEM` when launched from a Git Bash-derived
-  shell; `idf_tools.py`/`export.sh` abort in Git Bash):
-
-```powershell
-Set-Location '<repo>'
-$env:MSYSTEM = $null
-$env:IDF_TOOLS_PATH = 'C:\Espressif'
-$env:IDF_PATH = 'C:\Espressif\frameworks\esp-idf-v5.5.3'
-$env:IDF_PYTHON_ENV_PATH = 'C:\Espressif\python_env\idf5.5_py3.12_env'
-. 'C:\Espressif\frameworks\esp-idf-v5.5.3\export.ps1'
-
-idf.py set-target esp32c3
-idf.py build
-```
-
-- The system default `python` is 3.14 and has no ESP-IDF environment; always set
-  `IDF_PYTHON_ENV_PATH` to the 3.12 env above.
-- Dida365 sync development build: the personal API token is read from Kconfig
-  `CONFIG_DIDA365_API_TOKEN`. Set it only in the gitignored `sdkconfig`
-  (source: `<local-secrets>/dida365_api_token.txt`);
-  never commit it. Design and status: `docs/PLAN_DIDA365_SYNC.md`.
-- Flashing to a connected board (COMx from Device Manager → Ports):
-  `C:\Espressif\python_env\idf5.5_py3.12_env\Scripts\python.exe -m esptool --chip esp32c3 -p COMx -b 460800 write_flash 0x0 build\merged-binary.bin`
-  (generate `build/merged-binary.bin` with `idf.py merge-bin` or esptool).
-- Browser simulator clone:
-  `<simulator-checkout>`
-  (`npm run prepare:emulator` once, then `npm start`; open http://127.0.0.1:4190,
-  upload `build/merged-binary.bin`).
+Local, machine-specific setup notes (toolchain paths, simulator, dev token workflow, handoff context) live in `HANDOFF.local.md` at the repository root. That file is intentionally untracked and excluded locally; never commit it.

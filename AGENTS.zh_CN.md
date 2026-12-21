@@ -90,40 +90,4 @@ Unverified: 仍需板卡、仪器或用户确认的事项
 
 社区规范见 `.github/CONTRIBUTING.zh_CN.md`、`.github/CODE_OF_CONDUCT.zh_CN.md`、`.github/SECURITY.zh_CN.md` 与 `.github/SUPPORT.zh_CN.md`。
 
-## 本机说明（当前 Windows 开发环境）
-
-本检用于 `feature/immo-dev` 的猫咪番茄钟 + 滴答清单同步开发。上游文档
-未覆盖的本机配置如下：
-
-- ESP-IDF 5.5.3 安装在本地（不在 PATH 中），且没有 `get_idf553` 快捷命令：
-  - ESP-IDF：`C:\Espressif\frameworks\esp-idf-v5.5.3`
-  - 工具：`C:\Espressif\tools`（`IDF_TOOLS_PATH=C:\Espressif`）
-  - Python 环境（3.12）：`C:\Espressif\python_env\idf5.5_py3.12_env`
-- 在 PowerShell 中激活环境（若从 Git Bash 派生环境启动，需先清空 `MSYSTEM`；
-  在 Git Bash 中运行 `idf_tools.py`/`export.sh` 会因 MSYS 检测而中止）：
-
-```powershell
-Set-Location '<repo>'
-$env:MSYSTEM = $null
-$env:IDF_TOOLS_PATH = 'C:\Espressif'
-$env:IDF_PATH = 'C:\Espressif\frameworks\esp-idf-v5.5.3'
-$env:IDF_PYTHON_ENV_PATH = 'C:\Espressif\python_env\idf5.5_py3.12_env'
-. 'C:\Espressif\frameworks\esp-idf-v5.5.3\export.ps1'
-
-idf.py set-target esp32c3
-idf.py build
-```
-
-- 系统默认 `python` 是 3.14，没有对应的 ESP-IDF 环境；必须把
-  `IDF_PYTHON_ENV_PATH` 指向上面的 3.12 环境。
-- 滴答清单同步开发构建：个人 API 口令来自 Kconfig
-  `CONFIG_DIDA365_API_TOKEN`，只写入已被 gitignore 的 `sdkconfig`
-  （原始文件：`<local-secrets>/dida365_api_token.txt`），
-  严禁提交。设计与状态见 `docs/PLAN_DIDA365_SYNC.md`。
-- 烧录到已连接开发板（COMx 见设备管理器 → 端口）：
-  `C:\Espressif\python_env\idf5.5_py3.12_env\Scripts\python.exe -m esptool --chip esp32c3 -p COMx -b 460800 write_flash 0x0 build\merged-binary.bin`
-  （`build/merged-binary.bin` 可用 `idf.py merge-bin` 或 esptool 生成）。
-- 浏览器模拟器副本：
-  `<simulator-checkout>`
-  （首次执行 `npm run prepare:emulator`，然后 `npm start`；打开
-  http://127.0.0.1:4190 并上传 `build/merged-binary.bin`）。
+本机专用的配置说明（工具链路径、模拟器、开发口令流程与交接上下文）保存在仓库根目录的 `HANDOFF.local.md` 中。该文件故意不纳入版本控制并在本地排除，不要提交。
