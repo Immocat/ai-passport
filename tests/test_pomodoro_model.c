@@ -9,6 +9,7 @@ static void test_defaults_and_selection(void) {
     assert(model.state == POMODORO_IDLE);
     assert(pomodoro_model_focus_min(&model) == 25);
     assert(model.remaining_sec == 25 * 60);
+    assert(model.muted);  /* audio muted by default */
     assert(pomodoro_model_select_duration(&model, 1));
     assert(pomodoro_model_focus_min(&model) == 45);
     assert(pomodoro_model_select_duration(&model, 1));

@@ -11,7 +11,7 @@
 #include "freertos/task.h"
 
 #define STORE_MAGIC 0x504F4D4FU
-#define STORE_VERSION 2
+#define STORE_VERSION 3  /* v3: new states default to muted; v1/v2 migrate with muted=1 */
 
 typedef struct {
     uint32_t magic;
@@ -127,14 +127,17 @@ static bool model_from_blob(const void *data, size_t len, pomodoro_model_t *mode
     if (len == sizeof(store_blob_t)) {
         store_blob_t blob;
         memcpy(&blob, data, sizeof(blob));
-        if (blob.magic != STORE_MAGIC || blob.version != STORE_VERSION ||
+        /* v2 and v3 share this layout; v2 predates the mute-by-default change. */
+        if (blob.magic != STORE_MAGIC ||
+            (blob.version != 2 && blob.version != STORE_VERSION) ||
             blob.size != sizeof(blob) ||
             blob.crc32 != crc32_bytes(&blob, offsetof(store_blob_t, crc32))) {
             return false;
         }
+        const uint8_t muted = blob.version == 2 ? 1 : blob.muted;
         return apply_blob_fields(model, blob.state, blob.selected_index,
                                  blob.reward_pending, blob.pomodoro_round,
-                                 blob.pending_break_min, blob.muted,
+                                 blob.pending_break_min, muted,
                                  blob.remaining_sec, blob.session_id,
                                  blob.completed_sessions, blob.completed_focus_min,
                                  blob.break_remaining_sec, blob.session_start_epoch,
@@ -148,9 +151,10 @@ static bool model_from_blob(const void *data, size_t len, pomodoro_model_t *mode
             blob.crc32 != crc32_bytes(&blob, offsetof(store_blob_v1_t, crc32))) {
             return false;
         }
+        /* v1 predates the mute-by-default change: migrate as muted. */
         return apply_blob_fields(model, blob.state, blob.selected_index,
                                  blob.reward_pending, blob.pomodoro_round,
-                                 blob.pending_break_min, blob.muted,
+                                 blob.pending_break_min, 1,
                                  blob.remaining_sec, blob.session_id,
                                  blob.completed_sessions, blob.completed_focus_min,
                                  blob.break_remaining_sec, 0, 0);

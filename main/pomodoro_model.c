@@ -26,6 +26,7 @@ void pomodoro_model_defaults(pomodoro_model_t *model) {
     model->state = POMODORO_IDLE;
     model->selected_index = 1;
     model->remaining_sec = FOCUS_MINUTES[model->selected_index] * 60U;
+    model->muted = true;  // 默认静音;IDLE 下双击 DOWN 可切换并持久化
 }
 
 void pomodoro_model_restore(pomodoro_model_t *model) {
