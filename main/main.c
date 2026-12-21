@@ -29,21 +29,14 @@
 
 static const char *TAG = "main";
 
+// Long-press OK menu exposes only Display, BLE and Pomo. The Audio, Button,
+// Battery, Wi-Fi and Low Power demo pages stay compiled (demo_*.c, CMakeLists)
+// but are intentionally not registered here.
 static const demo_entry_t DEMOS[] = {
     { .name = "Display", .enter = demo_display_enter, .exit = demo_display_exit,
       .key = demo_display_key },
-    { .name = "Button", .enter = demo_button_enter, .exit = demo_button_exit,
-      .key = demo_button_key },
-    { .name = "Audio", .enter = demo_audio_enter, .exit = demo_audio_exit,
-      .key = demo_audio_key, .start = demo_audio_start, .stop = demo_audio_stop },
-    { .name = "Battery", .enter = demo_battery_enter, .exit = demo_battery_exit,
-      .key = demo_battery_key },
-    { .name = "Wi-Fi", .enter = demo_wifi_enter, .exit = demo_wifi_exit,
-      .key = demo_wifi_key, .start = demo_wifi_start, .stop = demo_wifi_stop },
     { .name = "BLE", .enter = demo_ble_enter, .exit = demo_ble_exit,
       .key = demo_ble_key, .start = demo_ble_start, .stop = demo_ble_stop },
-    { .name = "Low Power", .enter = demo_low_power_enter, .exit = demo_low_power_exit,
-      .key = demo_low_power_key, .start = demo_low_power_start, .stop = demo_low_power_stop },
     { .name = "Pomo", .enter = demo_pomodoro_enter, .exit = demo_pomodoro_exit,
       .key = demo_pomodoro_key },
 };
@@ -263,13 +256,14 @@ void app_main(void) {
     pomodoro_log_init();
     sync_service_init();
 
+    // 菜单只暴露 Display / BLE / Pomo 三项(其余演示页代码保留但不在 UX 中注册)。
     // 其余外设单项失败不阻塞:菜单里标 [FAIL],其他项照常可测。
     s_ok[0] = true;                                   // Display 已确认可用
     esp_err_t input_err = input_dispatch_init();
     esp_err_t button_err = input_err == ESP_OK
                          ? bsp_button_init(on_key, NULL)
                          : ESP_ERR_INVALID_STATE;
-    s_ok[1] = input_err == ESP_OK && button_err == ESP_OK;
+    const bool button_ok = input_err == ESP_OK && button_err == ESP_OK;
     if (input_err != ESP_OK) {
         ESP_LOGE(TAG, "按键事件任务创建失败: %s", esp_err_to_name(input_err));
     } else if (button_err != ESP_OK) {
@@ -284,13 +278,11 @@ void app_main(void) {
             ESP_LOGI(TAG, "唤醒键在按键驱动启动前已松手,提前撤防");
         }
     }
-    s_ok[2] = (bsp_audio_init() == ESP_OK);
-    s_ok[3] = (bsp_battery_init() == ESP_OK);
-    s_ok[4] = true;                                    // 页面内按需初始化并显示错误
-    s_ok[5] = true;
-    s_ok[6] = true;
-    s_ok[7] = s_ok[1];                                 // 番茄钟只硬依赖屏幕和按键
-    demo_pomodoro_prepare(s_ok[2], s_ok[3]);           // 音效、电量均可软降级
+    const bool audio_ok = (bsp_audio_init() == ESP_OK);
+    const bool battery_ok = (bsp_battery_init() == ESP_OK);
+    s_ok[1] = true;                                    // BLE 页面内按需初始化并显示错误
+    s_ok[2] = button_ok;                               // 番茄钟只硬依赖屏幕和按键
+    demo_pomodoro_prepare(audio_ok, battery_ok);       // 音效、电量均可软降级
 
     if (bsp_lvgl_lock(1000)) {
         const int default_index = default_demo_index();
@@ -307,5 +299,6 @@ void app_main(void) {
     }
 
     ESP_LOGI(TAG, "就绪:Display=%d Button=%d Audio=%d Battery=%d Pomo=%d",
-             s_ok[0], s_ok[1], s_ok[2], s_ok[3], s_ok[7]);
+             s_ok[0], button_ok, audio_ok, battery_ok, s_ok[2]);
+    ESP_LOGI(TAG, "BLE 默认关闭 (仅从菜单进入 BLE 页时启动)");
 }
