@@ -448,6 +448,7 @@ static void set_hidden(lv_obj_t *obj, bool hidden) {
 static uint32_t displayed_seconds(void) {
     if (s_model.state == POMODORO_BREAK_RUNNING ||
         s_model.state == POMODORO_BREAK_PAUSED ||
+        s_model.state == POMODORO_BREAK_SKIP_CONFIRM ||
         s_model.state == POMODORO_BREAK_PROMPT) {
         return s_model.state == POMODORO_BREAK_PROMPT
                    ? s_model.pending_break_min * 60U
@@ -483,7 +484,8 @@ static void refresh_ui(void) {
     uint32_t total = pomodoro_model_focus_min(&s_model) * 60U;
     bool is_break = s_model.state == POMODORO_BREAK_PROMPT ||
                     s_model.state == POMODORO_BREAK_RUNNING ||
-                    s_model.state == POMODORO_BREAK_PAUSED;
+                    s_model.state == POMODORO_BREAK_PAUSED ||
+                    s_model.state == POMODORO_BREAK_SKIP_CONFIRM;
     if (is_break) total = s_model.pending_break_min * 60U;
     int arc_value = total ? (int)((uint64_t)seconds * 1000 / total) : 0;
 
@@ -526,6 +528,9 @@ static void refresh_ui(void) {
             break;
         case POMODORO_BREAK_PAUSED:
             lv_label_set_text(s_state_label, "RESUME");
+            break;
+        case POMODORO_BREAK_SKIP_CONFIRM:
+            lv_label_set_text(s_state_label, "SKIP?");
             break;
     }
 
@@ -892,6 +897,9 @@ void demo_pomodoro_enter(void) {
 }
 
 void demo_pomodoro_exit(void) {
+    if (s_model.state == POMODORO_BREAK_SKIP_CONFIRM) {
+        (void)pomodoro_model_cancel_skip_rest(&s_model, now_ms());
+    }
     if (s_model.state == POMODORO_FOCUS_RUNNING ||
         s_model.state == POMODORO_BREAK_RUNNING) {
         pomodoro_model_pause(&s_model, now_ms());
@@ -968,6 +976,11 @@ void demo_pomodoro_key(bsp_btn_t btn, bsp_btn_ev_t ev) {
             }
             break;
         case POMODORO_FOCUS_RUNNING:
+            if (btn == BSP_BTN_OK) {
+                changed = pomodoro_model_pause(&s_model, time_ms);
+                if (changed) play_tone(TONE_PAUSE);
+            }
+            break;
         case POMODORO_BREAK_RUNNING:
             if (btn == BSP_BTN_OK) {
                 changed = pomodoro_model_pause(&s_model, time_ms);
@@ -992,6 +1005,15 @@ void demo_pomodoro_key(bsp_btn_t btn, bsp_btn_ev_t ev) {
             break;
         case POMODORO_BREAK_PAUSED:
             if (btn == BSP_BTN_OK) changed = pomodoro_model_resume(&s_model, time_ms);
+            else if (btn == BSP_BTN_UP) {
+                changed = pomodoro_model_request_skip_rest(&s_model, time_ms);
+            }
+            break;
+        case POMODORO_BREAK_SKIP_CONFIRM:
+            if (btn == BSP_BTN_UP) changed = pomodoro_model_confirm_skip_rest(&s_model);
+            else if (btn == BSP_BTN_DOWN || btn == BSP_BTN_OK) {
+                changed = pomodoro_model_cancel_skip_rest(&s_model, time_ms);
+            }
             break;
         case POMODORO_REWARD:
             break;

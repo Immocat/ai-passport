@@ -140,6 +140,80 @@ static void test_session_metadata(void) {
     assert(model.session_start_epoch == 0);
     assert(model.session_pause_count == 0);
 }
+static void test_rest_skip_confirm(void) {
+    pomodoro_model_t model;
+    pomodoro_model_defaults(&model);
+    /* Reach a running 5-minute rest. */
+    complete_focus(&model, 0);
+    assert(model.state == POMODORO_BREAK_PROMPT);
+    assert(model.pending_break_min == 5);
+    assert(pomodoro_model_start_break(&model, 10000));
+    assert(model.state == POMODORO_BREAK_RUNNING);
+
+    /* A running rest ignores UP: only a paused rest can be skipped. */
+    assert(!pomodoro_model_request_skip_rest(&model, 40000));
+    assert(model.state == POMODORO_BREAK_RUNNING);
+    assert(pomodoro_model_tick(&model, 40000) == POMODORO_EVENT_NONE);
+    assert(model.break_remaining_sec == 270);
+
+    /* Pause (OK), then first UP: the SKIP? prompt opens and 5 s timer arms. */
+    assert(pomodoro_model_pause(&model, 40000));
+    assert(model.state == POMODORO_BREAK_PAUSED);
+    assert(pomodoro_model_request_skip_rest(&model, 50000));
+    assert(model.state == POMODORO_BREAK_SKIP_CONFIRM);
+    assert(model.confirm_deadline_ms == 50000 + POMODORO_CONFIRM_MS);
+    assert(pomodoro_model_tick(&model, 54000) == POMODORO_EVENT_NONE);
+    assert(model.state == POMODORO_BREAK_SKIP_CONFIRM);
+
+    /* Cancel (DOWN/OK): back to the paused rest, resumable with full remaining time. */
+    assert(pomodoro_model_cancel_skip_rest(&model, 54000));
+    assert(model.state == POMODORO_BREAK_PAUSED);
+    assert(model.break_remaining_sec == 270);
+    assert(pomodoro_model_resume(&model, 60000));
+    assert(model.state == POMODORO_BREAK_RUNNING);
+    assert(pomodoro_model_tick(&model, 60000 + 270000) == POMODORO_EVENT_BREAK_COMPLETE);
+    assert(model.state == POMODORO_IDLE);
+
+    /* Timeout also cancels back to the paused rest. */
+    model.state = POMODORO_BREAK_PROMPT;
+    model.pending_break_min = 5;
+    assert(pomodoro_model_start_break(&model, 400000));
+    assert(pomodoro_model_pause(&model, 410000));
+    assert(pomodoro_model_request_skip_rest(&model, 420000));
+    assert(pomodoro_model_tick(&model, 420000 + POMODORO_CONFIRM_MS) ==
+           POMODORO_EVENT_CONFIRM_TIMEOUT);
+    assert(model.state == POMODORO_BREAK_PAUSED);
+    assert(pomodoro_model_resume(&model, 500000));
+    assert(model.state == POMODORO_BREAK_RUNNING);
+
+    /* Second UP after pausing: the rest is skipped to idle, ready for the next
+       focus. No counters change and no break record/event is produced. */
+    assert(pomodoro_model_pause(&model, 510000));
+    const uint32_t sessions = model.completed_sessions;
+    const uint32_t minutes = model.completed_focus_min;
+    assert(pomodoro_model_request_skip_rest(&model, 510000));
+    assert(pomodoro_model_confirm_skip_rest(&model));
+    assert(model.state == POMODORO_IDLE);
+    assert(model.break_remaining_sec == 0);
+    assert(model.remaining_sec == 25 * 60);
+    assert(model.completed_sessions == sessions);
+    assert(model.completed_focus_min == minutes);
+    assert(pomodoro_model_tick(&model, 510000 + 60000) == POMODORO_EVENT_NONE);
+    assert(pomodoro_model_start_focus_at(&model, 520000, 1700000000));
+    assert(model.state == POMODORO_FOCUS_RUNNING);
+
+    /* Unrelated states reject the request. */
+    assert(!pomodoro_model_request_skip_rest(&model, 530000));
+    model.state = POMODORO_FOCUS_PAUSED;
+    assert(!pomodoro_model_request_skip_rest(&model, 540000));
+
+    /* A power loss while the prompt is open restores as a paused rest. */
+    model.state = POMODORO_BREAK_SKIP_CONFIRM;
+    model.break_remaining_sec = 123;
+    pomodoro_model_restore(&model);
+    assert(model.state == POMODORO_BREAK_PAUSED);
+    assert(model.break_remaining_sec == 123);
+}
 
 int main(void) {
     test_defaults_and_selection();
@@ -147,6 +221,7 @@ int main(void) {
     test_abandon_timeout_and_confirm();
     test_break_cycle_and_growth();
     test_break_timer();
+    test_rest_skip_confirm();
     test_restore_is_safe();
     test_session_metadata();
     puts("pomodoro_model: all tests passed");

@@ -16,6 +16,7 @@ typedef enum {
     POMODORO_BREAK_PROMPT,
     POMODORO_BREAK_RUNNING,
     POMODORO_BREAK_PAUSED,
+    POMODORO_BREAK_SKIP_CONFIRM, /* UP pressed during rest: "SKIP?" prompt */
 } pomodoro_state_t;
 
 typedef enum {
@@ -65,6 +66,9 @@ bool pomodoro_model_confirm_abandon(pomodoro_model_t *model);
 
 bool pomodoro_model_start_break(pomodoro_model_t *model, uint64_t now_ms);
 bool pomodoro_model_skip_break(pomodoro_model_t *model);
+bool pomodoro_model_request_skip_rest(pomodoro_model_t *model, uint64_t now_ms);
+bool pomodoro_model_cancel_skip_rest(pomodoro_model_t *model, uint64_t now_ms);
+bool pomodoro_model_confirm_skip_rest(pomodoro_model_t *model);
 
 pomodoro_event_t pomodoro_model_tick(pomodoro_model_t *model, uint64_t now_ms);
 

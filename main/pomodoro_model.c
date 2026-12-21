@@ -34,7 +34,7 @@ void pomodoro_model_restore(pomodoro_model_t *model) {
 
     if (model->version != POMODORO_MODEL_VERSION ||
         model->selected_index >= sizeof(FOCUS_MINUTES) ||
-        model->state > POMODORO_BREAK_PAUSED) {
+        model->state > POMODORO_BREAK_SKIP_CONFIRM) {
         pomodoro_model_defaults(model);
         return;
     }
@@ -49,7 +49,8 @@ void pomodoro_model_restore(pomodoro_model_t *model) {
     } else if (model->state == POMODORO_FOCUS_RUNNING ||
                model->state == POMODORO_ABANDON_CONFIRM) {
         model->state = POMODORO_FOCUS_PAUSED;
-    } else if (model->state == POMODORO_BREAK_RUNNING) {
+    } else if (model->state == POMODORO_BREAK_RUNNING ||
+               model->state == POMODORO_BREAK_SKIP_CONFIRM) {
         model->state = POMODORO_BREAK_PAUSED;
     } else if (model->state == POMODORO_REWARD) {
         model->state = POMODORO_BREAK_PROMPT;
@@ -175,6 +176,35 @@ bool pomodoro_model_skip_break(pomodoro_model_t *model) {
     return true;
 }
 
+/* UP pressed during a paused rest (same flow as focus abandon): show the
+ * "SKIP?" prompt; UP again confirms, DOWN/OK or the 5 s timeout cancels back to
+ * the paused rest. A running rest ignores UP until it is paused with OK. The
+ * rest is never recorded or synced either way. */
+bool pomodoro_model_request_skip_rest(pomodoro_model_t *model, uint64_t now_ms) {
+    if (!model || model->state != POMODORO_BREAK_PAUSED) return false;
+    model->confirm_deadline_ms = now_ms + POMODORO_CONFIRM_MS;
+    model->state = POMODORO_BREAK_SKIP_CONFIRM;
+    return true;
+}
+
+bool pomodoro_model_cancel_skip_rest(pomodoro_model_t *model, uint64_t now_ms) {
+    (void)now_ms;
+    if (!model || model->state != POMODORO_BREAK_SKIP_CONFIRM) return false;
+    model->confirm_deadline_ms = 0;
+    model->state = POMODORO_BREAK_PAUSED;
+    return true;
+}
+
+bool pomodoro_model_confirm_skip_rest(pomodoro_model_t *model) {
+    if (!model || model->state != POMODORO_BREAK_SKIP_CONFIRM) return false;
+    model->state = POMODORO_IDLE;
+    model->break_remaining_sec = 0;
+    model->remaining_sec = pomodoro_model_focus_min(model) * 60U;
+    model->deadline_ms = 0;
+    model->confirm_deadline_ms = 0;
+    return true;
+}
+
 pomodoro_event_t pomodoro_model_tick(pomodoro_model_t *model, uint64_t now_ms) {
     if (!model) return POMODORO_EVENT_NONE;
 
@@ -209,6 +239,12 @@ pomodoro_event_t pomodoro_model_tick(pomodoro_model_t *model, uint64_t now_ms) {
         model->remaining_sec = pomodoro_model_focus_min(model) * 60U;
         model->deadline_ms = 0;
         return POMODORO_EVENT_BREAK_COMPLETE;
+    }
+
+    if (model->state == POMODORO_BREAK_SKIP_CONFIRM &&
+        now_ms >= model->confirm_deadline_ms) {
+        (void)pomodoro_model_cancel_skip_rest(model, now_ms);
+        return POMODORO_EVENT_CONFIRM_TIMEOUT;
     }
 
     if (model->state == POMODORO_ABANDON_CONFIRM &&
